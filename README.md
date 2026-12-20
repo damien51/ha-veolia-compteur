@@ -2,6 +2,8 @@
 
 # Veolia Compteur pour Home Assistant
 
+[![Ajouter Veolia Compteur au Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur&category=integration)
+
 Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les relevés sont enregistrés **à la date de consommation**, même si Veolia les publie plusieurs jours plus tard.
 
 Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais.
