@@ -20,13 +20,26 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
 )
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, DOMAIN, NAME
+from .const import (
+    CONF_ANNUAL_FEE,
+    CONF_DELAY_LIMIT,
+    CONF_INTERVAL_HOURS,
+    CONF_PRICE_PER_M3,
+    DEFAULT_DELAY_LIMIT,
+    DEFAULT_INTERVAL_HOURS,
+    DOMAIN,
+    INTERVAL_HOURS,
+    NAME,
+)
 from .coordinator import async_login
 
 SCHEMA = probatio.Schema(
@@ -97,25 +110,42 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class VeoliaOptionsFlow(OptionsFlow):
-    """Set the variable and fixed prices for the selected subscription."""
+    """Set polling, reading delay and optional prices per subscription."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Require an explicit price; a missing price is not free water."""
+        """Allow monitoring without a tariff; a missing price is not free water."""
         errors: dict[str, str] = {}
         if user_input is not None:
             for key in (CONF_PRICE_PER_M3, CONF_ANNUAL_FEE):
-                if not isfinite(user_input[key]) or user_input[key] < 0:
+                if key in user_input and (not isfinite(user_input[key]) or user_input[key] < 0):
                     errors[key] = "invalid_price"
+            limit = user_input[CONF_DELAY_LIMIT]
+            if not isfinite(limit) or limit < 0 or int(limit) != limit:
+                errors[CONF_DELAY_LIMIT] = "invalid_delay"
             if not errors:
+                options = {**self.config_entry.options, **user_input}
+                options[CONF_DELAY_LIMIT] = int(limit)
                 return self.async_create_entry(
-                    title="", data={**self.config_entry.options, **user_input}
+                    title="", data=options
                 )
 
         schema = probatio.Schema(
             {
-                probatio.Required(CONF_PRICE_PER_M3): NumberSelector(
+                probatio.Required(CONF_INTERVAL_HOURS): SelectSelector(
+                    SelectSelectorConfig(
+                        mode=SelectSelectorMode.DROPDOWN,
+                        options=[
+                            {"value": hours, "label": f"{hours} h"}
+                            for hours in INTERVAL_HOURS
+                        ],
+                    )
+                ),
+                probatio.Required(CONF_DELAY_LIMIT): NumberSelector(
+                    NumberSelectorConfig(mode=NumberSelectorMode.BOX, min=0, step=1)
+                ),
+                probatio.Optional(CONF_PRICE_PER_M3): NumberSelector(
                     NumberSelectorConfig(
                         mode=NumberSelectorMode.BOX,
                         min=0,
@@ -123,7 +153,7 @@ class VeoliaOptionsFlow(OptionsFlow):
                         unit_of_measurement="€/m³",
                     )
                 ),
-                probatio.Required(CONF_ANNUAL_FEE): NumberSelector(
+                probatio.Optional(CONF_ANNUAL_FEE): NumberSelector(
                     NumberSelectorConfig(
                         mode=NumberSelectorMode.BOX,
                         min=0,
@@ -136,7 +166,13 @@ class VeoliaOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                schema, {CONF_ANNUAL_FEE: 0.0, **self.config_entry.options}
+                schema,
+                {
+                    CONF_INTERVAL_HOURS: DEFAULT_INTERVAL_HOURS,
+                    CONF_DELAY_LIMIT: DEFAULT_DELAY_LIMIT,
+                    CONF_ANNUAL_FEE: 0.0,
+                    **self.config_entry.options,
+                },
             ),
             errors=errors,
         )

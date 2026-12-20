@@ -8,16 +8,15 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTime, UnitOfVolume
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import VeoliaEntry
-from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, DOMAIN
+from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3
 from .coordinator import VeoliaCoordinator
 from .models import DailyAverage, PeriodChange, WeekSummary
 
@@ -26,6 +25,16 @@ PARALLEL_UPDATES = 0
 # Only the physical meter is a monotonic total. Daily volumes can go down,
 # and the month/year counters reset independently of Home Assistant.
 SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            device_class=SensorDeviceClass.TIMESTAMP,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            icon="mdi:clock-outline",
+        )
+        for key in ("last_sync", "next_sync")
+    ),
     SensorEntityDescription(
         key="index",
         translation_key="index",
@@ -96,16 +105,10 @@ SENSORS = (
 )
 
 
-async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> None:
-    """Recalculate the displayed estimates without polling the Veolia portal."""
-    entry.runtime_data.async_update_listeners()
-
-
 async def async_setup_entry(
     hass: HomeAssistant, entry: VeoliaEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Group all readings under one device for this subscription."""
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     async_add_entities(VeoliaSensor(entry, description) for description in SENSORS)
 
 
@@ -119,11 +122,12 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         self.entity_description = description
         self._source_key = description.key.removesuffix("_cost")
         self._attr_unique_id = f"{entry.unique_id}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, str(entry.unique_id))},
-            manufacturer="Veolia",
-            name=entry.title,
-        )
+        self._attr_device_info = self.coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        """Retain the last success time during an outage."""
+        return self._source_key == "last_sync" or super().available
 
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""
@@ -141,8 +145,12 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         self.async_write_ha_state()
 
     @property
-    def native_value(self) -> float | date | None:
+    def native_value(self) -> float | date | datetime | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._source_key == "last_sync":
+            return self.coordinator.last_update_success_time
+        if self._source_key == "next_sync":
+            return self.coordinator.next_sync
         if self.entity_description.key == "reading_delay":
             day = self.coordinator.data.reading_date
             return (dt_util.now().date() - day).days if day is not None else None
@@ -163,6 +171,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, str | int | bool | None] | None:
         """Distinguish Veolia's date from the time Home Assistant polled."""
+        if self._source_key in ("last_sync", "next_sync"):
+            return None
         data = self.coordinator.data
         if self.entity_description.key == "reading_delay":
             return {"date_releve": data.reading_date.isoformat()} if data.reading_date else None

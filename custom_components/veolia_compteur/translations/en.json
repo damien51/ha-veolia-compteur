@@ -26,18 +26,31 @@
   "options": {
     "step": {
       "init": {
-        "title": "Water price",
-        "description": "Enter the variable price including taxes and wastewater charges, excluding fixed fees. The current price applies to the whole period. The annual fee is prorated through the last published reading, inclusive. Enter 0 to exclude it.",
+        "title": "Synchronization and water price",
+        "description": "The alert turns on when the last daily reading is older than the limit. Changing the interval triggers a refresh. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last published reading, inclusive.",
         "data": {
+          "interval_hours": "Refresh interval",
+          "delay_limit": "Alert after this many days",
           "price_per_m3": "Price per cubic metre including tax",
           "annual_fee": "Annual fixed fee including tax"
         }
       }
     },
-    "error": {"invalid_price": "Enter a valid price of zero or more."}
+    "error": {
+      "invalid_price": "Enter a valid price of zero or more.",
+      "invalid_delay": "Enter a whole number of days, zero or more."
+    }
   },
   "entity": {
+    "button": {
+      "refresh": {"name": "Refresh readings"}
+    },
+    "binary_sensor": {
+      "reading_overdue": {"name": "Reading overdue"}
+    },
     "sensor": {
+      "last_sync": {"name": "Last successful synchronization"},
+      "next_sync": {"name": "Next scheduled synchronization"},
       "index": {"name": "Meter index"},
       "daily": {"name": "Last published daily consumption"},
       "reading_date": {"name": "Last daily consumption date"},

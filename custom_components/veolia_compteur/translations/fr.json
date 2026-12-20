@@ -26,18 +26,31 @@
   "options": {
     "step": {
       "init": {
-        "title": "Tarif de l’eau",
-        "description": "Indique le prix TTC du m³, assainissement compris, hors abonnement. Ce tarif s’applique à toute la période. L’abonnement annuel est réparti au prorata des jours jusqu’au dernier relevé inclus. Saisis 0 pour l’exclure.",
+        "title": "Synchronisation et tarif de l’eau",
+        "description": "L’alerte s’active si le retard du dernier relevé dépasse le seuil. Changer la fréquence déclenche une actualisation. Les tarifs sont facultatifs : indique le prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’au dernier relevé inclus.",
         "data": {
+          "interval_hours": "Intervalle de synchronisation",
+          "delay_limit": "Alerte au-delà de ce nombre de jours",
           "price_per_m3": "Prix TTC du m³",
           "annual_fee": "Abonnement annuel TTC"
         }
       }
     },
-    "error": {"invalid_price": "Indique un prix valide supérieur ou égal à zéro."}
+    "error": {
+      "invalid_price": "Indique un prix valide supérieur ou égal à zéro.",
+      "invalid_delay": "Indique un nombre entier de jours supérieur ou égal à zéro."
+    }
   },
   "entity": {
+    "button": {
+      "refresh": {"name": "Actualiser les relevés"}
+    },
+    "binary_sensor": {
+      "reading_overdue": {"name": "Retard excessif"}
+    },
     "sensor": {
+      "last_sync": {"name": "Dernière synchronisation réussie"},
+      "next_sync": {"name": "Prochaine synchronisation prévue"},
       "index": {"name": "Index du compteur"},
       "daily": {"name": "Dernière consommation journalière publiée"},
       "reading_date": {"name": "Date de la dernière consommation journalière"},

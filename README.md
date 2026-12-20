@@ -10,7 +10,7 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 - **Home Assistant 2026.12 ou ultérieur**, avec [Recorder](https://www.home-assistant.io/integrations/recorder/) activé (configuration par défaut).
 - Un compte sur le portail national [eau.veolia.fr](https://www.eau.veolia.fr/) et un compteur télérelevé. Vérifiez que vous voyez des consommations **par jour** dans votre espace client.
-- La version 1.5.0 utilise le **premier abonnement** du compte. Elle ne propose ni sélection entre plusieurs contrats ni saisie d’un code de vérification par e-mail. Les portails locaux distincts ne sont pas pris en charge.
+- L’intégration utilise le **premier abonnement** du compte. Elle ne propose ni sélection entre plusieurs contrats ni saisie d’un code de vérification par e-mail. Les portails locaux distincts ne sont pas pris en charge.
 
 ## Installation par le Marketplace
 
@@ -29,7 +29,7 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 4 et 5.
 
-## Lire les 16 capteurs
+## Les 20 entités
 
 | Groupe | Informations |
 | --- | --- |
@@ -38,8 +38,16 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 | Comparaisons | Évolutions hebdomadaire et mensuelle (%) |
 | Moyennes | Moyennes journalières sur 7 et 30 jours (L/j) |
 | Coûts estimés | Dernier jour publié, semaine du dernier relevé, mois et année (€) |
+| Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
+| Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
 
-L’intégration interroge le portail toutes les six heures. Un volume publié aujourd’hui peut concerner un autre jour : affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
+### Synchronisation et alerte
+
+Dans **Veolia Compteur → Configurer**, choisissez un intervalle de **1, 3, 6, 12 ou 24 heures** (6 h par défaut). Le changement d’intervalle lance une synchronisation. Le bouton **Actualiser les relevés** permet de consulter le portail à la demande. Les deux dates de synchronisation figurent dans les diagnostics du compteur. La prochaine heure est indicative et suppose que l’interrogation automatique reste activée.
+
+Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
+
+Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.
 
 La semaine commence le lundi. Tant que le premier relevé de la semaine suivante n’est pas publié, la semaine affichée reste celle du dernier relevé. Les évolutions comparent uniquement les jours présents dans les deux périodes. Si le volume de référence est nul ou absent, le pourcentage reste inconnu. Les moyennes incluent les relevés à zéro et excluent les jours sans relevé ; l’attribut `jours_comptabilises` indique le nombre de valeurs disponibles.
 

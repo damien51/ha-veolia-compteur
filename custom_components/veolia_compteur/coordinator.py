@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Mapping
 from contextvars import ContextVar
-from datetime import date
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any
 from urllib.parse import quote
@@ -22,10 +22,18 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .const import CORRECTION_WINDOW, DOMAIN, HISTORY_MONTHS, PORTAL, UPDATE_INTERVAL
+from .const import (
+    CONF_INTERVAL_HOURS,
+    CORRECTION_WINDOW,
+    DEFAULT_INTERVAL_HOURS,
+    DOMAIN,
+    HISTORY_MONTHS,
+    PORTAL,
+)
 from .models import MeterData, month_start, parse_readings
 from .statistics import async_previous, async_store
 
@@ -99,7 +107,7 @@ async def _consumption(
     return rows
 
 
-class VeoliaCoordinator(DataUpdateCoordinator[MeterData]):
+class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
     """Share one account refresh between all meter sensors."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -108,10 +116,34 @@ class VeoliaCoordinator(DataUpdateCoordinator[MeterData]):
             _LOGGER,
             config_entry=entry,
             name=DOMAIN,
-            update_interval=UPDATE_INTERVAL,
-            always_update=False,
+            update_interval=self.configured_interval(entry),
+            # The sync timestamps advance even if the published volume is identical.
+            always_update=True,
         )
         self.entry = entry
+        self.device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(entry.unique_id))},
+            manufacturer="Veolia",
+            name=entry.title,
+        )
+
+    @staticmethod
+    def configured_interval(entry: ConfigEntry) -> timedelta:
+        """Keep the original six-hour cadence for existing installations."""
+        hours = entry.options.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
+        return timedelta(hours=int(hours))
+
+    @property
+    def next_sync(self) -> datetime | None:
+        """Estimate the next scheduled poll following a successful refresh."""
+        if (
+            self.entry.pref_disable_polling
+            or not self.last_update_success
+            or self.last_update_success_time is None
+            or self.update_interval is None
+        ):
+            return None
+        return self.last_update_success_time + self.update_interval
 
     async def _async_update_data(self) -> MeterData:
         client = await async_login(self.hass, self.entry.data)
