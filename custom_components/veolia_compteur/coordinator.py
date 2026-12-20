@@ -27,7 +27,9 @@ from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordina
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ANNUAL_FEE,
     CONF_INTERVAL_HOURS,
+    CONF_PRICE_PER_M3,
     CORRECTION_WINDOW,
     DEFAULT_INTERVAL_HOURS,
     DOMAIN,
@@ -35,7 +37,7 @@ from .const import (
     PORTAL,
 )
 from .models import MeterData, month_start, parse_readings
-from .statistics import async_previous, async_store
+from .statistics import async_previous, async_store, async_store_costs, statistic_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -121,6 +123,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             always_update=True,
         )
         self.entry = entry
+        self._volumes: dict[date, float] = {}
+        self._cost_lock = asyncio.Lock()
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, str(entry.unique_id))},
             manufacturer="Veolia",
@@ -145,6 +149,26 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             return None
         return self.last_update_success_time + self.update_interval
 
+    async def async_update_costs(self, contract_start: date) -> None:
+        """Recalculate from cached daily volumes, including after a tariff edit."""
+        async with self._cost_lock:
+            options = self.entry.options
+            price = options.get(CONF_PRICE_PER_M3)
+            if price is None or not self._volumes:
+                return
+            start = max(contract_start, month_start(dt_util.now().date(), HISTORY_MONTHS - 1))
+            try:
+                await async_store_costs(
+                    self.hass,
+                    str(self.entry.unique_id),
+                    self._volumes,
+                    start,
+                    price,
+                    options.get(CONF_ANNUAL_FEE, 0.0),
+                )
+            except HomeAssistantError:
+                _LOGGER.warning("Import des coûts Veolia impossible, nouvel essai à la prochaine synchronisation")
+
     async def _async_update_data(self) -> MeterData:
         client = await async_login(self.hass, self.entry.data)
         subscription = str(client.account_data.id_abonnement)
@@ -157,7 +181,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         except (ValueError, TypeError):
             raise UpdateFailed("Date de début du contrat Veolia invalide") from None
 
-        previous = await async_previous(self.hass, subscription)
+        previous = await async_previous(self.hass, statistic_id(subscription))
         start = max(first_day, month_start(today, HISTORY_MONTHS - 1))
         if previous:
             # Catch up after downtime as well as importing recent corrections.
@@ -186,4 +210,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             _LOGGER.warning(
                 "Import de l’historique Veolia impossible, nouvel essai au prochain relevé"
             )
+        self._volumes = {day: row[0] for day, row in previous.items() if day <= today}
+        self._volumes.update(volumes)
+        await self.async_update_costs(first_day)
         return data

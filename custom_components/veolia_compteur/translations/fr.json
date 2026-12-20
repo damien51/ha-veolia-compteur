@@ -52,6 +52,7 @@
       "last_sync": {"name": "Dernière synchronisation réussie"},
       "next_sync": {"name": "Prochaine synchronisation prévue"},
       "index": {"name": "Index du compteur"},
+      "water_price": {"name": "Prix de l’eau"},
       "daily": {"name": "Dernière consommation journalière publiée"},
       "reading_date": {"name": "Date de la dernière consommation journalière"},
       "reading_delay": {"name": "Retard de télérelève"},

@@ -52,6 +52,7 @@
       "last_sync": {"name": "Last successful synchronization"},
       "next_sync": {"name": "Next scheduled synchronization"},
       "index": {"name": "Meter index"},
+      "water_price": {"name": "Water price"},
       "daily": {"name": "Last published daily consumption"},
       "reading_date": {"name": "Last daily consumption date"},
       "reading_delay": {"name": "Daily reading delay"},

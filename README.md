@@ -32,7 +32,7 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 4 et 5.
 
-## Les 20 entités
+## Les 21 entités
 
 | Groupe | Informations |
 | --- | --- |
@@ -40,6 +40,7 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 | Consommation | Semaine du dernier relevé, semaine précédente, mois et année en cours (m³) |
 | Comparaisons | Évolutions hebdomadaire et mensuelle (%) |
 | Moyennes | Moyennes journalières sur 7 et 30 jours (L/j) |
+| Prix de l’eau | Tarif variable TTC en EUR/m³, hors abonnement |
 | Coûts estimés | Dernier jour publié, semaine du dernier relevé, mois et année (€) |
 | Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
 | Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
@@ -58,7 +59,13 @@ La semaine commence le lundi. Tant que le premier relevé de la semaine suivante
 
 Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. La statistique externe conserve les volumes en litres, à minuit heure locale pour chaque jour de consommation.
 
-Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**, ajoutez la source **Veolia Compteur … — Consommation d’eau** (`veolia_compteur:eau_<abonnement>`). Sélectionnez uniquement cette source pour le compteur : ajouter aussi l’index ou une autre intégration pour le même compteur compterait l’eau deux fois.
+Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**, modifiez la source existante du compteur ou ajoutez-en une s’il n’y en a pas encore.
+
+1. **Consommation d’eau** : sélectionnez **Veolia Compteur … — Consommation d’eau** (`veolia_compteur:eau_<abonnement>`). N’ajoutez pas aussi l’index du même compteur.
+2. **Débit d’eau** : laissez ce champ vide. Le portail fournit des volumes journaliers.
+3. **Suivi des coûts** : après avoir renseigné les tarifs ci-dessous, choisissez l’option de suivi des coûts totaux et sélectionnez **Veolia Compteur … — Coût de l’eau** (`veolia_compteur:cout_<abonnement>`). Le capteur **Prix de l’eau** affiche le tarif unitaire ; le coût total inclut déjà la part fixe.
+
+L’historique en euros est estimé à partir des relevés journaliers. L’abonnement est compté une seule fois par jour du contrat dans la période importée, jusqu’au dernier relevé inclus. Si une journée manque entre deux relevés, seule la part fixe est comptée pour cette journée en attendant le volume. Une correction reçue de Veolia met à jour le coût du jour et les cumuls suivants.
 
 ## Renseigner les tarifs
 
@@ -67,7 +74,7 @@ Dans **Paramètres → Appareils et services → Veolia Compteur → Configurer*
 - le **prix TTC du m³**, assainissement et redevances variables compris, hors part fixe ;
 - le **montant annuel TTC des abonnements** eau et assainissement, ou `0` pour les exclure.
 
-Les quatre coûts sont inconnus avant la première saisie. Une fois les tarifs enregistrés, les montants se recalculent sans redémarrage. L’abonnement est calculé par jour civil jusqu’au dernier relevé inclus, sur 365 ou 366 jours. Le prix indiqué s’applique à tout le volume de la période. Les changements de tarif en cours d’année et les tranches tarifaires peuvent donc créer un écart avec la facture.
+Sans prix au m³, les quatre estimations restent inconnues et la statistique de coût n’est pas créée. L’abonnement est réparti sur 365 ou 366 jours. **Modifier les tarifs recalcule les coûts des 12 derniers mois calendaires au maximum**, mois courant inclus, sans redémarrage. Les périodes antérieures restent au tarif déjà enregistré. Les changements de tarif en cours d’année et les tranches tarifaires peuvent donc créer un écart avec la facture.
 
 ## Aide et confidentialité
 

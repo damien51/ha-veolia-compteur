@@ -262,6 +262,36 @@ def parse_readings(
     ), volumes
 
 
+def cost_updates(
+    previous: dict[date, tuple[float, float]],
+    volumes: dict[date, float],
+    start: date,
+    price: float,
+    annual_fee: float,
+) -> list[tuple[date, float, float]]:
+    """Reprice a calendar window without resetting the sum of earlier costs."""
+    if not volumes or (last := max(volumes)) < start:
+        return []
+    baseline = max((day for day in previous if day < start), default=None)
+    running = Decimal(str(previous[baseline][1])) if baseline else Decimal(0)
+    per_litre = Decimal(str(price)) / 1000
+    fee = Decimal(str(annual_fee))
+    changes = []
+    day = start
+    while day <= last:
+        # A gap incurs only the fixed charge until the volume is published.
+        amount = fee / (366 if isleap(day.year) else 365)
+        if day in volumes:
+            amount += Decimal(str(volumes[day])) * per_litre
+        running += amount
+        # Do not accumulate a full year of daily rounding errors.
+        state, total = round(float(amount), 8), round(float(running), 8)
+        if previous.get(day) != (state, total):
+            changes.append((day, state, total))
+        day += timedelta(days=1)
+    return changes
+
+
 def statistics_updates(
     previous: dict[date, tuple[float, float]], volumes: dict[date, float]
 ) -> list[tuple[date, float, float]]:

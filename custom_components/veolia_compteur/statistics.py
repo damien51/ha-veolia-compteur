@@ -18,7 +18,7 @@ from homeassistant.util import dt as dt_util, slugify
 from homeassistant.util.unit_conversion import VolumeConverter
 
 from .const import DOMAIN, NAME
-from .models import statistics_updates
+from .models import cost_updates, statistics_updates
 
 
 def statistic_id(subscription: str) -> str:
@@ -27,10 +27,9 @@ def statistic_id(subscription: str) -> str:
 
 
 async def async_previous(
-    hass: HomeAssistant, subscription: str
+    hass: HomeAssistant, source: str
 ) -> dict[date, tuple[float, float]]:
     """Keep enough previous daily rows to cover a full year and its baseline."""
-    source = statistic_id(subscription)
     result = await get_instance(hass).async_add_executor_job(
         get_last_statistics, hass, 400, source, False, {"state", "sum"}
     )
@@ -63,10 +62,44 @@ def async_store(
         unit_class=VolumeConverter.UNIT_CLASS,
         unit_of_measurement=UnitOfVolume.LITERS,
     )
+    _submit(hass, metadata, updates)
+
+
+async def async_store_costs(
+    hass: HomeAssistant,
+    subscription: str,
+    volumes: dict[date, float],
+    start: date,
+    price: float,
+    annual_fee: float,
+) -> None:
+    """Use daily readings, including unchanged ones on the initial cost import."""
+    source = f"{DOMAIN}:cout_{slugify(subscription)}"
+    previous = await async_previous(hass, source)
+    updates = cost_updates(previous, volumes, start, price, annual_fee)
+    if not updates:
+        return
+    metadata = StatisticMetaData(
+        has_sum=True,
+        mean_type=StatisticMeanType.NONE,
+        name=f"{NAME} {subscription} — Coût de l’eau",
+        source=DOMAIN,
+        statistic_id=source,
+        unit_class=None,
+        unit_of_measurement="EUR",
+    )
+    _submit(hass, metadata, updates)
+
+
+@callback
+def _submit(
+    hass: HomeAssistant,
+    metadata: StatisticMetaData,
+    updates: list[tuple[date, float, float]],
+) -> None:
+    """Align the volume and cost with the same local calendar day."""
     points = [
-        StatisticData(
-            start=dt_util.start_of_local_day(day), state=litres, sum=total
-        )
-        for day, litres, total in updates
+        StatisticData(start=dt_util.start_of_local_day(day), state=value, sum=total)
+        for day, value, total in updates
     ]
     async_add_external_statistics(hass, metadata, points)

@@ -31,6 +31,7 @@ async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> Non
         await coordinator.async_request_refresh()
     else:
         coordinator.async_update_listeners()
+        await coordinator.async_update_costs(coordinator.data.contract_start)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:

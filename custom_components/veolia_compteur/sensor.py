@@ -36,6 +36,13 @@ SENSORS = (
         for key in ("last_sync", "next_sync")
     ),
     SensorEntityDescription(
+        key="water_price",
+        translation_key="water_price",
+        native_unit_of_measurement="EUR/m³",
+        suggested_display_precision=4,
+        icon="mdi:currency-eur",
+    ),
+    SensorEntityDescription(
         key="index",
         translation_key="index",
         device_class=SensorDeviceClass.WATER,
@@ -127,7 +134,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def available(self) -> bool:
         """Retain the last success time during an outage."""
-        return self._source_key == "last_sync" or super().available
+        return self._source_key in ("last_sync", "water_price") or super().available
 
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""
@@ -147,6 +154,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def native_value(self) -> float | date | datetime | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._source_key == "water_price":
+            return self.coordinator.entry.options.get(CONF_PRICE_PER_M3)
         if self._source_key == "last_sync":
             return self.coordinator.last_update_success_time
         if self._source_key == "next_sync":
@@ -171,7 +180,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, str | int | bool | None] | None:
         """Distinguish Veolia's date from the time Home Assistant polled."""
-        if self._source_key in ("last_sync", "next_sync"):
+        if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data
         if self.entity_description.key == "reading_delay":
