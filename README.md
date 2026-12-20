@@ -47,6 +47,14 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 | Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
 | Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
 
+### Cohérence et fiabilité (1.7.3)
+
+Les écarts mensuel et annuel sont la somme des volumes journaliers disponibles moins les totaux Veolia, en litres. Le pourcentage annuel utilise le total officiel comme référence (inconnu si nul). Si un mois entier manque, l’écart annuel reste inconnu. L’alerte signale les écarts même s’ils se compensent, les doublons contradictoires ou les journées manquantes après rapprochement.
+
+Les deux compteurs de jours couvrent l’année en cours depuis le début du contrat au plus tôt, jusqu’au dernier volume connu. « Journées absentes de l’API » détaille les volumes publiés (nombre), conservés et reconstitués, ainsi que les candidats calculés par différence d’index. « Journées manquantes dans l’historique » liste les dates encore sans volume. L’historique correspond aux données fusionnées avant écriture dans Home Assistant.
+
+Seul un jour isolé absent de son mois peut être reconstitué : la différence des index qui l’encadrent, moins le volume de la veille, doit être positive ou nulle et correspondre exactement au solde du mois. Un volume conservé différent n’est jamais remplacé par ce calcul. Une publication ultérieure de Veolia est prioritaire. La fiabilité indique le code brut du dernier index et la répartition des codes sur la période importée, sans supposer leur sens.
+
 ### Synchronisation et alerte
 
 Dans **Veolia Compteur → Configurer**, choisissez un intervalle de **1, 3, 6, 12 ou 24 heures** (6 h par défaut). Le changement d’intervalle lance une synchronisation. Le bouton **Actualiser les relevés** permet de consulter le portail à la demande. Les deux dates de synchronisation figurent dans les diagnostics du compteur. La prochaine heure est indicative et suppose que l’interrogation automatique reste activée.
@@ -59,7 +67,7 @@ La semaine commence le lundi. Tant que le premier relevé de la semaine suivante
 
 ## Tableau de bord Énergie
 
-Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. Minuit, heure locale, sert à classer les volumes journaliers en litres et ne représente pas l’heure physique du relevé.
+Au chargement, l’intégration relit jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes actualisent les mois couvrant les 35 derniers jours et gardent les autres en mémoire. Minuit, heure locale, sert à classer les volumes journaliers en litres et ne représente pas l’heure physique du relevé.
 
 **Depuis la v1.7.1 :** sauvegardez Home Assistant avant la mise à jour, puis redémarrez-le. À la première synchronisation réussie, la v1.7.2 annule le décalage d’un jour de la v1.7.1, conserve les volumes absents de la réponse actuelle et recalcule les coûts si un tarif est configuré. Les versions antérieures à la v1.7.1 utilisaient déjà la date correcte.
 

@@ -109,6 +109,7 @@ class MeterData:
     monthly_change: PeriodChange | None
     average_7d: DailyAverage | None
     average_30d: DailyAverage | None
+    audit: dict[str, Any]
 
     def estimated_cost(
         self, period: str, price: float | None, annual_fee: float
@@ -186,6 +187,73 @@ def restore_dates(recorded: dict[date, tuple[float, float]]) -> dict[date, tuple
     return {day + timedelta(days=1): row for day, row in recorded.items()}
 
 
+def _audit(today, start, totals, volumes, indexes, flags, conflicts, published):
+    """Reconcile the current calendar year through the latest daily volume."""
+    one = timedelta(days=1)
+    first = max(start, date(today.year, 1, 1))
+    last = max(published, default=None)
+    days = set()
+    if last and last >= first:
+        days = {first + one * n for n in range((last - first).days + 1)}
+    gaps = days - volumes.keys()
+    retained = gaps & published.keys()
+    recovered, candidates = {}, {}
+    for day in sorted(gaps):
+        before, after = day - one, day + one
+        if (before not in volumes or before not in indexes or after not in indexes
+                or conflicts.intersection((before, day, after))):
+            continue
+        opening = round(indexes[before] * 1000 + volumes[before], 6)
+        if day in indexes and round(indexes[day] * 1000, 6) != opening:
+            continue
+        value = round(indexes[after] * 1000 - opening, 6)
+        if value < 0 or not isfinite(value):
+            continue
+        candidates[day.isoformat()] = value
+        month = {d for d in days if d.month == day.month}
+        if (day.month not in totals or month & gaps != {day}
+                or conflicts & month or (day in published and published[day] != value)):
+            continue
+        remaining = round(totals[day.month] * 1000 - sum(volumes[d] for d in month - {day}), 6)
+        if remaining == value:
+            retained.discard(day)
+            recovered[day] = value
+    published.update(recovered)
+    volumes.update(recovered)
+    missing = days - published.keys()
+    deltas = {}
+    for m, total in totals.items():
+        group = [d for d in published if d.year == today.year and d.month == m]
+        if group:
+            deltas[m] = round(sum(published[d] for d in group) - total * 1000, 6)
+    expected = set(range(first.month, today.month + 1))
+    annual = round(sum(deltas.values()), 6) if expected == deltas.keys() == totals.keys() else None
+    reference = sum(totals.values()) * 1000
+    issue = bool(missing or conflicts or any(deltas.values()))
+    latest = max(indexes, default=None)
+    code = flags.get(latest)
+    return {
+        "month_delta": deltas.get(today.month),
+        "year_delta": annual,
+        "year_percent": round(100 * annual / reference, 3) if reference and annual is not None else None,
+        "api_gaps": len(gaps) if days else None,
+        "history_gaps": len(missing) if days else None,
+        "consistency_problem": issue if issue or annual is not None else None,
+        "index_quality": code,
+        "index_quality_attributes": {
+            "date_releve": latest.isoformat() if latest else None,
+            "nombre_par_code": {c: list(flags.values()).count(c) for c in set(flags.values()) if c},
+        },
+        "api_gaps_attributes": {
+            "publies": len(days - gaps),
+            "conserves_l": {d.isoformat(): published[d] for d in sorted(retained)},
+            "reconstitues_l": {d.isoformat(): v for d, v in recovered.items()},
+            "estimations_index_l": candidates,
+        },
+        "history_gaps_attributes": {"dates": [d.isoformat() for d in sorted(missing)]},
+    }
+
+
 def parse_readings(
     daily: list[dict], monthly: list[dict], start: date, today: date,
     *, contract_start: date, recorded: dict[date, tuple[float, float]] | None = None,
@@ -193,6 +261,7 @@ def parse_readings(
     """Keep the latest valid published values, including genuine zeroes."""
     volumes: dict[date, float] = {}
     indexes: dict[date, float] = {}
+    flags, conflicts = {}, set()
     for row in daily:
         try:
             reading_day = date.fromisoformat(str(row.get("date_releve"))[:10])
@@ -201,8 +270,15 @@ def parse_readings(
         if not start <= reading_day <= today:
             continue
         if (index := _volume(row, "index", "m3")) is not None:
+            if reading_day in indexes and indexes[reading_day] != index:
+                conflicts.add(reading_day)
+            raw = row.get("fiabilite_index")
+            code = str(raw) if raw is not None else ""
+            flags[reading_day] = code if code.isalnum() and len(code) <= 12 else None
             indexes[reading_day] = index
         if (volume := _volume(row, "consommation", "litre")) is not None:
+            if reading_day in volumes and volumes[reading_day] != volume:
+                conflicts.add(reading_day)
             volumes[reading_day] = volume
 
     totals: dict[int, float] = {}
@@ -225,6 +301,7 @@ def parse_readings(
         if start <= day <= today
     }
     published.update(volumes)
+    audit = _audit(today, start, totals, volumes, indexes, flags, conflicts, published)
     latest = max(published, default=None)
     weekly = previous_week = None
     weekly_change = monthly_change = None
@@ -250,6 +327,7 @@ def parse_readings(
         average_7d = _daily_average(history, latest, 7)
         average_30d = _daily_average(history, latest, 30)
     return MeterData(
+        audit=audit,
         contract_start=contract_start,
         billing_month=month_start(today),
         index=indexes[last_index] if last_index else None,

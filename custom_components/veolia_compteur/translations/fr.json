@@ -46,12 +46,19 @@
       "refresh": {"name": "Actualiser les relevés"}
     },
     "binary_sensor": {
+      "consistency_problem": {"name": "Anomalie de cohérence"},
       "reading_overdue": {"name": "Retard excessif"}
     },
     "sensor": {
       "last_sync": {"name": "Dernière synchronisation réussie"},
       "next_sync": {"name": "Prochaine synchronisation prévue"},
       "index": {"name": "Index du compteur"},
+      "month_delta": {"name": "Écart mensuel"},
+      "year_delta": {"name": "Écart annuel"},
+      "year_percent": {"name": "Écart annuel relatif"},
+      "api_gaps": {"name": "Journées absentes de l’API"},
+      "history_gaps": {"name": "Journées manquantes dans l’historique"},
+      "index_quality": {"name": "Fiabilité du dernier index"},
       "water_price": {"name": "Prix de l’eau"},
       "daily": {"name": "Dernière consommation journalière publiée"},
       "reading_date": {"name": "Date du dernier relevé journalier"},

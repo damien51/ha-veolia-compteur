@@ -46,12 +46,19 @@
       "refresh": {"name": "Refresh readings"}
     },
     "binary_sensor": {
+      "consistency_problem": {"name": "Data inconsistency"},
       "reading_overdue": {"name": "Reading overdue"}
     },
     "sensor": {
       "last_sync": {"name": "Last successful synchronization"},
       "next_sync": {"name": "Next scheduled synchronization"},
       "index": {"name": "Meter index"},
+      "month_delta": {"name": "Monthly discrepancy"},
+      "year_delta": {"name": "Annual discrepancy"},
+      "year_percent": {"name": "Relative annual discrepancy"},
+      "api_gaps": {"name": "Days missing from API"},
+      "history_gaps": {"name": "Days missing from history"},
+      "index_quality": {"name": "Latest index reliability"},
       "water_price": {"name": "Water price"},
       "daily": {"name": "Last published daily consumption"},
       "reading_date": {"name": "Last daily reading date"},

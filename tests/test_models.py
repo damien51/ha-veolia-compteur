@@ -17,6 +17,61 @@ def row(day, litres, index):
     return {"date_releve": day, "consommation": {"litre": litres}, "index": {"m3": index}}
 
 
+class AuditTests(unittest.TestCase):
+    day = date(2025, 1, 2)
+
+    def audit(self, total=600, recorded=None, index=10.4, extra=()):
+        return models.parse_readings(
+            [row("2025-01-01", 100, 10),
+             dict(row("2025-01-03", 200, index), fiabilite_index="X"), *extra],
+            [{"annee": 2025, "mois": 1, "consommation": {"litre": total}}],
+            date(2025, 1, 1), date(2025, 1, 5),
+            contract_start=date(2025, 1, 1), recorded=recorded,
+        )
+
+    def test_confirmed_gap_and_replay(self):
+        data, volumes = self.audit()
+        self.assertEqual(volumes[self.day], 300)
+        self.assertEqual(data.weekly.cubic_metres, 0.6)
+        self.assertEqual(data.audit["index_quality"], "X")
+        self.assertEqual(data.audit["api_gaps"], 1)
+        self.assertEqual(data.audit["history_gaps"], 0)
+        self.assertFalse(data.audit["consistency_problem"])
+        previous = {d: (v, s) for d, v, s in models.statistics_updates({}, volumes)}
+        replay, fresh = self.audit(recorded=previous)
+        self.assertEqual(replay.audit, data.audit)
+        self.assertEqual(models.statistics_updates(previous, fresh), [])
+
+    def test_disagreement(self):
+        data, volumes = self.audit(total=500)
+        self.assertNotIn(self.day, volumes)
+        self.assertEqual(data.audit["year_delta"], -200)
+        self.assertEqual(data.audit["year_percent"], -40)
+        self.assertTrue(data.audit["consistency_problem"])
+        self.assertEqual(data.audit["history_gaps"], 1)
+
+    def test_retained_then_corrected(self):
+        previous = {self.day: (350, 450)}
+        data, volumes = self.audit(recorded=previous)
+        self.assertNotIn(self.day, volumes)
+        self.assertEqual(data.audit["month_delta"], 50)
+        fixed, _ = self.audit(recorded=previous, extra=[row("2025-01-02", 300, 10.1)])
+        self.assertEqual(fixed.audit["api_gaps"], 0)
+        self.assertEqual(fixed.audit["month_delta"], 0)
+
+    def test_zero_and_reset(self):
+        data, volumes = self.audit(total=300, index=10.1)
+        self.assertEqual(volumes[self.day], 0)
+        data, volumes = self.audit(total=0, index=1)
+        self.assertNotIn(self.day, volumes)
+        self.assertIsNone(data.audit["year_percent"])
+
+    def test_duplicate_conflict(self):
+        data, volumes = self.audit(extra=[row("2025-01-03", 200, 10.5)])
+        self.assertNotIn(self.day, volumes)
+        self.assertTrue(data.audit["consistency_problem"])
+
+
 class ReadingTests(unittest.TestCase):
     def setUp(self):
         self.start = date(2024, 12, 1)

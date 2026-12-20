@@ -20,7 +20,24 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: VeoliaEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Add the delay alert for this meter."""
-    async_add_entities([ReadingOverdue(entry)])
+    async_add_entities([ReadingOverdue(entry), ConsistencyProblem(entry)])
+
+
+class ConsistencyProblem(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
+    """Signal unresolved gaps or mismatches with Veolia."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "consistency_problem"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry: VeoliaEntry) -> None:
+        super().__init__(entry.runtime_data)
+        self._attr_unique_id = f"{entry.unique_id}_consistency_problem"
+        self._attr_device_info = self.coordinator.device_info
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.data.audit["consistency_problem"]
 
 
 class ReadingOverdue(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):

@@ -124,6 +124,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         )
         self.entry = entry
         self._volumes: dict[date, float] = {}
+        self._months: dict[date, list[dict]] = {}
         self._cost_lock = asyncio.Lock()
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, str(entry.unique_id))},
@@ -184,11 +185,13 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         previous = await async_previous(self.hass, statistic_id(subscription))
         start = max(first_day, month_start(today, HISTORY_MONTHS - 1))
         migrating = self.entry.data.get("restore_reading_dates", False)
-        if previous and not migrating:
+        refresh = start
+        if previous and not migrating and self._months:
             # Catch up after downtime as well as importing recent corrections.
-            start = max(start, min(max(previous), today - CORRECTION_WINDOW))
+            refresh = max(start, min(max(previous), today - CORRECTION_WINDOW))
 
         daily = []
+        months = {}
         try:
             async with asyncio.timeout(90):
                 monthly = await _consumption(client, today.year)
@@ -196,7 +199,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                     month = month_start(today, offset)
                     if month < month_start(start):
                         break
-                    daily.extend(await _consumption(client, month.year, month.month))
+                    if month >= month_start(refresh) or month not in self._months:
+                        months[month] = await _consumption(client, month.year, month.month)
+                    else:
+                        months[month] = self._months[month]
+                    daily.extend(months[month])
         except (ClientError, TimeoutError, OSError, ValueError):
             raise UpdateFailed("Téléchargement des relevés Veolia impossible") from None
 
@@ -206,6 +213,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         )
         if data.reading_date is None and data.index_date is None:
             raise UpdateFailed("Aucun relevé journalier communiqué par Veolia")
+        self._months = months
         if migrating:
             if not volumes:
                 raise UpdateFailed("Migration en attente de volumes journaliers")

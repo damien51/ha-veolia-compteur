@@ -22,9 +22,28 @@ from .models import DailyAverage, PeriodChange, WeekSummary
 
 PARALLEL_UPDATES = 0
 
+AUDIT_UNITS = {
+    "month_delta": "L",
+    "year_delta": "L",
+    "year_percent": PERCENTAGE,
+    "api_gaps": None,
+    "history_gaps": None,
+    "index_quality": None,
+}
+
 # Only the physical meter is a monotonic total. Daily volumes can go down,
 # and the month/year counters reset independently of Home Assistant.
 SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            native_unit_of_measurement=unit,
+            entity_category=EntityCategory.DIAGNOSTIC,
+            icon="mdi:clipboard-check-outline",
+        )
+        for key, unit in AUDIT_UNITS.items()
+    ),
     *(
         SensorEntityDescription(
             key=key,
@@ -152,8 +171,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         self.async_write_ha_state()
 
     @property
-    def native_value(self) -> float | date | datetime | None:
+    def native_value(self) -> float | date | datetime | str | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._source_key in AUDIT_UNITS:
+            return self.coordinator.data.audit[self._source_key]
         if self._source_key == "water_price":
             return self.coordinator.entry.options.get(CONF_PRICE_PER_M3)
         if self._source_key == "last_sync":
@@ -178,11 +199,13 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         return value.cubic_metres if isinstance(value, WeekSummary) else value
 
     @property
-    def extra_state_attributes(self) -> dict[str, str | int | bool | None] | None:
+    def extra_state_attributes(self) -> dict[str, object] | None:
         """Distinguish Veolia's date from the time Home Assistant polled."""
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data
+        if self._source_key in AUDIT_UNITS:
+            return data.audit.get(self._source_key + "_attributes")
         if self.entity_description.key == "reading_delay":
             return {"date_releve": data.reading_date.isoformat()} if data.reading_date else None
         value = getattr(data, self._source_key)
