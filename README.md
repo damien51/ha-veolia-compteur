@@ -4,7 +4,7 @@
 
 [![Ajouter Veolia Compteur au Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur&category=integration)
 
-Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les relevés sont enregistrés **à la date de consommation**, même si Veolia les publie plusieurs jours plus tard : une ligne Veolia datée du jour J correspond à la consommation de la veille (J-1).
+Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les volumes sont enregistrés **à la date indiquée par Veolia**, même si leur publication intervient plusieurs jours plus tard.
 
 Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais.
 
@@ -51,7 +51,7 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 
 Dans **Veolia Compteur → Configurer**, choisissez un intervalle de **1, 3, 6, 12 ou 24 heures** (6 h par défaut). Le changement d’intervalle lance une synchronisation. Le bouton **Actualiser les relevés** permet de consulter le portail à la demande. Les deux dates de synchronisation figurent dans les diagnostics du compteur. La prochaine heure est indicative et suppose que l’interrogation automatique reste activée.
 
-Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`. Le volume daté du jour J correspond à la consommation de la veille (J-1) : c’est cette date de consommation qui est enregistrée dans les statistiques, la semaine et les coûts.
+Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
 
 Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.
 
@@ -59,7 +59,9 @@ La semaine commence le lundi. Tant que le premier relevé de la semaine suivante
 
 ## Tableau de bord Énergie
 
-Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. La statistique externe conserve les volumes en litres, à minuit heure locale pour chaque jour de consommation : la ligne Veolia datée du jour J est enregistrée au jour J-1.
+Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. Minuit, heure locale, sert à classer les volumes journaliers en litres et ne représente pas l’heure physique du relevé.
+
+**Depuis la v1.7.1 :** sauvegardez Home Assistant avant la mise à jour, puis redémarrez-le. À la première synchronisation réussie, la v1.7.2 annule le décalage d’un jour de la v1.7.1, conserve les volumes absents de la réponse actuelle et recalcule les coûts si un tarif est configuré. Les versions antérieures à la v1.7.1 utilisaient déjà la date correcte.
 
 Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**, modifiez la source existante du compteur ou ajoutez-en une s’il n’y en a pas encore.
 

@@ -36,8 +36,8 @@ from .const import (
     HISTORY_MONTHS,
     PORTAL,
 )
-from .models import MeterData, month_start, parse_readings
-from .statistics import async_previous, async_store, async_store_costs, statistic_id
+from .models import MeterData, month_start, parse_readings, restore_dates
+from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -183,7 +183,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
 
         previous = await async_previous(self.hass, statistic_id(subscription))
         start = max(first_day, month_start(today, HISTORY_MONTHS - 1))
-        if previous:
+        migrating = self.entry.data.get("restore_reading_dates", False)
+        if previous and not migrating:
             # Catch up after downtime as well as importing recent corrections.
             start = max(start, min(max(previous), today - CORRECTION_WINDOW))
 
@@ -199,11 +200,24 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         except (ClientError, TimeoutError, OSError, ValueError):
             raise UpdateFailed("Téléchargement des relevés Veolia impossible") from None
 
+        recorded = restore_dates(previous) if migrating else previous
         data, volumes = parse_readings(
-            daily, monthly, start, today, contract_start=first_day, recorded=previous
+            daily, monthly, start, today, contract_start=first_day, recorded=recorded
         )
         if data.reading_date is None and data.index_date is None:
             raise UpdateFailed("Aucun relevé journalier communiqué par Veolia")
+        if migrating:
+            if not volumes:
+                raise UpdateFailed("Migration en attente de volumes journaliers")
+            merged = {day: row[0] for day, row in recorded.items()}
+            merged.update(volumes)
+            await async_restore_dates(self.hass, subscription, previous, merged)
+            self._volumes = merged
+            entry_data = dict(self.entry.data)
+            entry_data.pop("restore_reading_dates")
+            self.hass.config_entries.async_update_entry(self.entry, data=entry_data)
+            await self.async_update_costs(first_day)
+            return data
         try:
             async_store(self.hass, subscription, previous, volumes)
         except HomeAssistantError:

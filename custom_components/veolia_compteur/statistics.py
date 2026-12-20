@@ -1,6 +1,6 @@
 """Home Assistant long-term statistics for the actual days of consumption."""
 
-from datetime import date
+from datetime import date, timedelta
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -10,6 +10,7 @@ from homeassistant.components.recorder.models import (
 )
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
+    clear_statistics_range,
     get_last_statistics,
 )
 from homeassistant.const import UnitOfVolume
@@ -71,6 +72,20 @@ async def async_previous(
         for row in result.get(source, [])
         if row.get("state") is not None and row.get("sum") is not None
     }
+
+
+async def async_restore_dates(hass, subscription, previous, merged):
+    """Upsert corrected points and remove only dates left empty by the shift."""
+    source = statistic_id(subscription)
+    recorder = get_instance(hass)
+    for day in previous.keys() - merged.keys():
+        await recorder.async_add_executor_job(
+            clear_statistics_range, recorder, [source],
+            dt_util.start_of_local_day(day),
+            dt_util.start_of_local_day(day + timedelta(days=1)),
+        )
+    # Recorder processes its import queue after startup. Never wait for it here.
+    async_store(hass, subscription, {}, merged)
 
 
 @callback
