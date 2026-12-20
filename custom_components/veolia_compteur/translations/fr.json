@@ -1,0 +1,59 @@
+{
+  "title": "Veolia Compteur",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connecter ton compteur d’eau Veolia",
+        "description": "Utilise ton compte client eau.veolia.fr. L’intégration lit le premier abonnement rattaché à ce compte.",
+        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+      },
+      "reauth_confirm": {
+        "title": "Rétablir la connexion à Veolia",
+        "description": "Reconnecte-toi avec le compte associé à cet abonnement.",
+        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+      }
+    },
+    "error": {
+      "invalid_auth": "Veolia a refusé la connexion. Vérifie tes identifiants et les éventuelles demandes de vérification sur eau.veolia.fr.",
+      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie que le site Veolia est accessible, puis réessaie."
+    },
+    "abort": {
+      "already_configured": "Cet abonnement est déjà configuré.",
+      "unique_id_mismatch": "Ce compte ne correspond pas à l’abonnement configuré.",
+      "reauth_successful": "Connexion à Veolia rétablie."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tarif de l’eau",
+        "description": "Indique le prix TTC du m³, assainissement compris, hors abonnement. Ce tarif s’applique à toute la période. L’abonnement annuel est réparti au prorata des jours jusqu’au dernier relevé inclus. Saisis 0 pour l’exclure.",
+        "data": {
+          "price_per_m3": "Prix TTC du m³",
+          "annual_fee": "Abonnement annuel TTC"
+        }
+      }
+    },
+    "error": {"invalid_price": "Indique un prix valide supérieur ou égal à zéro."}
+  },
+  "entity": {
+    "sensor": {
+      "index": {"name": "Index du compteur"},
+      "daily": {"name": "Dernière consommation journalière publiée"},
+      "reading_date": {"name": "Date de la dernière consommation journalière"},
+      "reading_delay": {"name": "Retard de télérelève"},
+      "weekly": {"name": "Consommation hebdomadaire"},
+      "previous_week": {"name": "Consommation semaine précédente"},
+      "weekly_change": {"name": "Évolution hebdomadaire"},
+      "monthly_change": {"name": "Évolution mensuelle"},
+      "average_7d": {"name": "Moyenne journalière sur 7 jours"},
+      "average_30d": {"name": "Moyenne journalière sur 30 jours"},
+      "daily_cost": {"name": "Coût estimé du dernier jour publié"},
+      "weekly_cost": {"name": "Coût estimé de la semaine du dernier relevé"},
+      "monthly_cost": {"name": "Coût estimé du mois"},
+      "yearly_cost": {"name": "Coût estimé de l’année"},
+      "monthly": {"name": "Consommation du mois"},
+      "yearly": {"name": "Consommation de l’année"}
+    }
+  }
+}

@@ -1,0 +1,157 @@
+"""Poll only the consumption routes of the national Veolia customer portal."""
+
+import asyncio
+from collections.abc import Mapping
+from contextvars import ContextVar
+from datetime import date
+import logging
+from typing import Any
+from urllib.parse import quote
+
+from aiohttp import ClientError
+from veolia_api import VeoliaAPI
+from veolia_api.constants import BACKEND_ISTEFR
+from veolia_api.exceptions import (
+    VeoliaAPIError,
+    VeoliaAPIInvalidCredentialsError,
+    VeoliaAPITokenError,
+)
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .const import CORRECTION_WINDOW, DOMAIN, HISTORY_MONTHS, PORTAL, UPDATE_INTERVAL
+from .models import MeterData, month_start, parse_readings
+from .statistics import async_previous, async_store
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_login(hass: HomeAssistant, credentials: Mapping[str, str]) -> VeoliaAPI:
+    """Authenticate without logging request bodies or authentication headers."""
+    client = VeoliaAPI(
+        credentials[CONF_EMAIL],
+        credentials[CONF_PASSWORD],
+        session=async_get_clientsession(hass),
+        portal_url=PORTAL,
+    )
+    # veolia-api 2.1.1 logs the complete login payload at DEBUG. Limit the
+    # filter to this task and remove it even on cancellation or timeout.
+    logger = logging.getLogger(VeoliaAPI.__module__)
+    logging_in = ContextVar("veolia_login", default=False)
+    scope = logging_in.set(True)
+
+    def safe_log(record: logging.LogRecord) -> bool:
+        return not (logging_in.get() and record.levelno <= logging.DEBUG)
+
+    logger.addFilter(safe_log)
+    try:
+        async with asyncio.timeout(35):
+            if not await client.login():
+                raise UpdateFailed("Abonnement Veolia introuvable")
+    except (VeoliaAPIInvalidCredentialsError, VeoliaAPITokenError):
+        raise ConfigEntryAuthFailed("Connexion Veolia refusée") from None
+    except (VeoliaAPIError, ClientError, TimeoutError, OSError):
+        raise UpdateFailed("Connexion à Veolia impossible") from None
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        raise UpdateFailed("Réponse du compte Veolia incomplète") from None
+    finally:
+        logger.removeFilter(safe_log)
+        logging_in.reset(scope)
+    return client
+
+
+async def _consumption(
+    client: VeoliaAPI, year: int, month: int | None = None
+) -> list[dict[str, Any]]:
+    """Request one period, including the first partial subscription month."""
+    account = client.account_data
+    subscription = quote(str(account.id_abonnement), safe="")
+    period = "mensuelles" if month is None else "journalieres"
+    params = {
+        "annee": str(year),
+        "numero-pds": str(account.numero_pds),
+        "date-debut-abonnement": str(account.date_debut_abonnement),
+    }
+    if month is not None:
+        params["mois"] = str(month)
+    async with client.session.get(
+        f"{BACKEND_ISTEFR}/consommations/{subscription}/{period}",
+        params=params,
+        headers={"Authorization": f"Bearer {account.access_token}"},
+        allow_redirects=False,
+    ) as response:
+        if response.status == 401:
+            raise ConfigEntryAuthFailed("Session Veolia refusée")
+        if response.status == 204 or (month is not None and response.status == 404):
+            # Missing archives are not days of zero usage.
+            return []
+        if response.status != 200:
+            raise UpdateFailed(f"Relevés Veolia indisponibles (HTTP {response.status})")
+        rows = await response.json()
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise UpdateFailed("Format des relevés Veolia inattendu")
+    return rows
+
+
+class VeoliaCoordinator(DataUpdateCoordinator[MeterData]):
+    """Share one account refresh between all meter sensors."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=UPDATE_INTERVAL,
+            always_update=False,
+        )
+        self.entry = entry
+
+    async def _async_update_data(self) -> MeterData:
+        client = await async_login(self.hass, self.entry.data)
+        subscription = str(client.account_data.id_abonnement)
+        if subscription != self.entry.unique_id:
+            raise ConfigEntryAuthFailed("L’abonnement Veolia a changé")
+
+        today = dt_util.now().date()
+        try:
+            first_day = date.fromisoformat(client.account_data.date_debut_abonnement[:10])
+        except (ValueError, TypeError):
+            raise UpdateFailed("Date de début du contrat Veolia invalide") from None
+
+        previous = await async_previous(self.hass, subscription)
+        start = max(first_day, month_start(today, HISTORY_MONTHS - 1))
+        if previous:
+            # Catch up after downtime as well as importing recent corrections.
+            start = max(start, min(max(previous), today - CORRECTION_WINDOW))
+
+        daily = []
+        try:
+            async with asyncio.timeout(90):
+                monthly = await _consumption(client, today.year)
+                for offset in range(HISTORY_MONTHS):
+                    month = month_start(today, offset)
+                    if month < month_start(start):
+                        break
+                    daily.extend(await _consumption(client, month.year, month.month))
+        except (ClientError, TimeoutError, OSError, ValueError):
+            raise UpdateFailed("Téléchargement des relevés Veolia impossible") from None
+
+        data, volumes = parse_readings(
+            daily, monthly, start, today, contract_start=first_day, recorded=previous
+        )
+        if data.reading_date is None and data.index_date is None:
+            raise UpdateFailed("Aucun relevé journalier communiqué par Veolia")
+        try:
+            async_store(self.hass, subscription, previous, volumes)
+        except HomeAssistantError:
+            _LOGGER.warning(
+                "Import de l’historique Veolia impossible, nouvel essai au prochain relevé"
+            )
+        return data

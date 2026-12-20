@@ -1,0 +1,59 @@
+{
+  "title": "Veolia Compteur",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Veolia water meter",
+        "description": "Use your eau.veolia.fr customer account. This integration reads the first subscription on the account.",
+        "data": {"email": "Email", "password": "Password"}
+      },
+      "reauth_confirm": {
+        "title": "Reconnect to Veolia",
+        "description": "Sign in again with the account linked to this subscription.",
+        "data": {"email": "Email", "password": "Password"}
+      }
+    },
+    "error": {
+      "invalid_auth": "Veolia refused the connection. Check your credentials and any pending verification on eau.veolia.fr.",
+      "cannot_connect": "Could not retrieve your Veolia subscription. Check that the customer portal is available and try again."
+    },
+    "abort": {
+      "already_configured": "This subscription is already configured.",
+      "unique_id_mismatch": "This account does not match the configured subscription.",
+      "reauth_successful": "Reconnected to Veolia."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Water price",
+        "description": "Enter the variable price including taxes and wastewater charges, excluding fixed fees. The current price applies to the whole period. The annual fee is prorated through the last published reading, inclusive. Enter 0 to exclude it.",
+        "data": {
+          "price_per_m3": "Price per cubic metre including tax",
+          "annual_fee": "Annual fixed fee including tax"
+        }
+      }
+    },
+    "error": {"invalid_price": "Enter a valid price of zero or more."}
+  },
+  "entity": {
+    "sensor": {
+      "index": {"name": "Meter index"},
+      "daily": {"name": "Last published daily consumption"},
+      "reading_date": {"name": "Last daily consumption date"},
+      "reading_delay": {"name": "Daily reading delay"},
+      "weekly": {"name": "Weekly consumption"},
+      "previous_week": {"name": "Previous week consumption"},
+      "weekly_change": {"name": "Weekly consumption change"},
+      "monthly_change": {"name": "Monthly consumption change"},
+      "average_7d": {"name": "7-day rolling daily average"},
+      "average_30d": {"name": "30-day rolling daily average"},
+      "daily_cost": {"name": "Estimated cost for the last published day"},
+      "weekly_cost": {"name": "Estimated cost for the week of the last reading"},
+      "monthly_cost": {"name": "Estimated cost this month"},
+      "yearly_cost": {"name": "Estimated cost this year"},
+      "monthly": {"name": "Consumption this month"},
+      "yearly": {"name": "Consumption this year"}
+    }
+  }
+}

@@ -1,0 +1,194 @@
+"""Display the last published water readings and current calendar totals."""
+
+from datetime import date, datetime
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, UnitOfTime, UnitOfVolume
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
+
+from . import VeoliaEntry
+from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, DOMAIN
+from .coordinator import VeoliaCoordinator
+from .models import DailyAverage, PeriodChange, WeekSummary
+
+PARALLEL_UPDATES = 0
+
+# Only the physical meter is a monotonic total. Daily volumes can go down,
+# and the month/year counters reset independently of Home Assistant.
+SENSORS = (
+    SensorEntityDescription(
+        key="index",
+        translation_key="index",
+        device_class=SensorDeviceClass.WATER,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+        suggested_display_precision=3,
+        icon="mdi:counter",
+    ),
+    SensorEntityDescription(
+        key="daily",
+        translation_key="daily",
+        device_class=SensorDeviceClass.WATER,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        icon="mdi:water",
+    ),
+    SensorEntityDescription(
+        key="reading_date",
+        translation_key="reading_date",
+        device_class=SensorDeviceClass.DATE,
+    ),
+    SensorEntityDescription(
+        key="reading_delay",
+        translation_key="reading_delay",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        suggested_display_precision=0,
+        icon="mdi:calendar-clock",
+    ),
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            device_class=SensorDeviceClass.WATER,
+            native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
+            suggested_display_precision=3,
+            icon="mdi:water",
+        )
+        for key in ("weekly", "previous_week", "monthly", "yearly")
+    ),
+    *(
+        SensorEntityDescription(
+            key=f"{period}_cost",
+            translation_key=f"{period}_cost",
+            device_class=SensorDeviceClass.MONETARY,
+            native_unit_of_measurement="EUR",
+            suggested_display_precision=2,
+            icon="mdi:currency-eur",
+        )
+        for period in ("daily", "weekly", "monthly", "yearly")
+    ),
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=unit,
+            suggested_display_precision=1,
+            icon=icon,
+        )
+        for key, unit, icon in (
+            ("weekly_change", PERCENTAGE, "mdi:chart-line"),
+            ("monthly_change", PERCENTAGE, "mdi:chart-line"),
+            ("average_7d", "L/j", "mdi:water"),
+            ("average_30d", "L/j", "mdi:water"),
+        )
+    ),
+)
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> None:
+    """Recalculate the displayed estimates without polling the Veolia portal."""
+    entry.runtime_data.async_update_listeners()
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: VeoliaEntry, async_add_entities: AddConfigEntryEntitiesCallback
+) -> None:
+    """Group all readings under one device for this subscription."""
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    async_add_entities(VeoliaSensor(entry, description) for description in SENSORS)
+
+
+class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
+    """Expose one reading from the shared coordinator."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, entry: VeoliaEntry, description: SensorEntityDescription) -> None:
+        super().__init__(entry.runtime_data)
+        self.entity_description = description
+        self._source_key = description.key.removesuffix("_cost")
+        self._attr_unique_id = f"{entry.unique_id}_{description.key}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(entry.unique_id))},
+            manufacturer="Veolia",
+            name=entry.title,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Refresh the delay at local midnight even if Veolia has no new data."""
+        await super().async_added_to_hass()
+        if self.entity_description.key == "reading_delay":
+            self.async_on_remove(
+                async_track_time_change(
+                    self.hass, self._midnight, hour=0, minute=0, second=0
+                )
+            )
+
+    @callback
+    def _midnight(self, now: datetime) -> None:
+        """Recalculate the age locally without fetching the account."""
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | date | None:
+        """Expose a numeric value or date, preserving unknowns."""
+        if self.entity_description.key == "reading_delay":
+            day = self.coordinator.data.reading_date
+            return (dt_util.now().date() - day).days if day is not None else None
+        if self.entity_description.device_class == SensorDeviceClass.MONETARY:
+            options = self.coordinator.entry.options
+            return self.coordinator.data.estimated_cost(
+                self._source_key,
+                options.get(CONF_PRICE_PER_M3),
+                options.get(CONF_ANNUAL_FEE, 0.0),
+            )
+        value = getattr(self.coordinator.data, self._source_key)
+        if isinstance(value, DailyAverage):
+            return value.litres_per_day
+        if isinstance(value, PeriodChange):
+            return value.percent
+        return value.cubic_metres if isinstance(value, WeekSummary) else value
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | int | bool | None] | None:
+        """Distinguish Veolia's date from the time Home Assistant polled."""
+        data = self.coordinator.data
+        if self.entity_description.key == "reading_delay":
+            return {"date_releve": data.reading_date.isoformat()} if data.reading_date else None
+        value = getattr(data, self._source_key)
+        if isinstance(value, DailyAverage):
+            return {
+                "debut_periode": value.start.isoformat(),
+                "fin_periode": value.end.isoformat(),
+                "jours_comptabilises": value.days,
+            }
+        if isinstance(value, PeriodChange):
+            return {
+                "debut_periode": value.start.isoformat(),
+                "fin_periode": value.end.isoformat(),
+                "debut_reference": value.previous_start.isoformat(),
+                "fin_reference": value.previous_end.isoformat(),
+                "jours_compares": value.days,
+                "volume_actuel_l": value.current_litres if value.days else None,
+                "volume_reference_l": value.previous_litres if value.days else None,
+            }
+        if isinstance(value, WeekSummary):
+            return {
+                "debut_semaine": value.start.isoformat(),
+                "date_releve": value.last_reading.isoformat() if value.last_reading else None,
+                "jours_comptabilises": value.days,
+                "semaine_complete": value.days == 7,
+            }
+        day = {"index": data.index_date, "daily": data.reading_date}.get(self._source_key)
+        return {"date_releve": day.isoformat()} if day else None

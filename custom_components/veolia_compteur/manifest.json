@@ -1,0 +1,15 @@
+{
+  "domain": "veolia_compteur",
+  "name": "Veolia Compteur",
+  "categories": ["water.meters_leak_detection"],
+  "codeowners": ["@damien51"],
+  "config_flow": true,
+  "connectivity": ["cloud"],
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/damien51/ha-veolia-compteur#readme",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/damien51/ha-veolia-compteur/issues",
+  "requirements": ["veolia-api==2.1.1"],
+  "version": "1.5.0"
+}
