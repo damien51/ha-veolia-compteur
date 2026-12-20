@@ -17,6 +17,94 @@ def row(day, litres, index):
     return {"date_releve": day, "consommation": {"litre": litres}, "index": {"m3": index}}
 
 
+class AdvancedTests(unittest.TestCase):
+    def test_completed_months_and_calendar_days(self):
+        readings = [row("2025-03-01", 0, 10), row("2025-03-02", 200, 10),
+                    row("2025-03-03", 300, 10.2)]
+        monthly = [{"annee": year, "mois": i, "consommation": {"m3": value}}
+                   for year, values in [(2024, [1] * 12), (2025, [3, 1, 0.5])]
+                   for i, value in enumerate(values, 1)]
+        data, _ = models.parse_readings(readings, monthly, date(2025, 1, 1),
+                                        date(2025, 3, 5), contract_start=date(2023, 1, 1))
+        a = data.advanced
+        self.assertEqual(a["min_day"], (0, {"date_releve": "2025-03-01"}))
+        self.assertEqual(a["max_day"][0], 300)
+        self.assertEqual(a["min_month"], (1, {"mois": "2025-02"}))
+        self.assertEqual(a["average_month"][0], 2)
+        self.assertEqual(a["average_weekend"][0], 100)
+        self.assertEqual(a["average_weekday"][0], 300)
+        self.assertEqual(a["average_90d"][0], 166.67)
+        self.assertEqual(a["day_change"][0], 50)
+        self.assertEqual(a["year_change"][0], 100)
+        self.assertEqual(a["previous_year"][0], 12)
+        self.assertEqual(data.estimated_cost("previous_month", 2, 365), 30)
+        self.assertIsNone(data.estimated_cost("previous_week", 2, 365))
+
+    def test_january_and_zero_reference(self):
+        first = date(2025, 1, 1)
+        days = {first: 0, first + timedelta(days=1): 100}
+        a = models.advanced_statistics(days, max(days), max(days), date(2024, 12, 1),
+                                       {1: 0.1}, {12: 4})
+        self.assertEqual(a["previous_month"][0], 4)
+        self.assertNotIn("previous_year", a)
+        self.assertNotIn("day_change", a)
+        self.assertNotIn("max_month", a)
+        self.assertIsNone(a["year_change"][0])
+
+    def test_incomplete_first_month_and_missing_day(self):
+        first = date(2025, 1, 20)
+        latest = date(2025, 3, 10)
+        a = models.advanced_statistics({latest: 0}, latest, latest, first,
+                                       {1: 0, 2: 3, 3: 1}, {})
+        self.assertNotIn("previous_day", a)
+        self.assertEqual(a["min_month"][0], 3)
+        self.assertEqual(a["average_year"][0], 80)
+
+
+class SubscriptionTests(unittest.TestCase):
+    def test_multiple_contacts_and_incomplete_contracts(self):
+        def contact(key, number):
+            return {"id_contact": key, "tiers": [{"id": key, "abonnements": [
+                {"id_abonnement": number, "numero_compteur": "meter-" + key},
+                {"id_abonnement": 77},
+            ]}]}
+        a, b = contact("a", 1), contact("b", 2)
+        expected = {"1": ("a", "a", "meter-a"), "2": ("b", "b", "meter-b")}
+        self.assertEqual(models.subscriptions({"contacts": [a, b]}), expected)
+        self.assertEqual(models.subscriptions({"contacts": [b, a, b]}), expected)
+        self.assertEqual(models.subscriptions({"contacts": [a, contact("c", 1)]}), {})
+
+
+class AlertTests(unittest.TestCase):
+    def setUp(self):
+        self.end = date(2025, 2, 10)
+        self.volumes = {self.end - timedelta(days=i): 100 for i in range(33)}
+
+    def alerts(self, **options):
+        return {key: pair[0] for key, pair in
+                models.usage_alerts(self.volumes, self.end, options).items()}
+
+    def test_strict_threshold_and_isolated_spike(self):
+        self.volumes[self.end] = 150
+        self.assertFalse(self.alerts()["high_usage"])
+        self.assertTrue(self.alerts(high_percent=49)["high_usage"])
+        self.assertFalse(self.alerts()["suspected_leak"])
+
+    def test_sustained_excess_excludes_suspect_days(self):
+        for i in range(3):
+            self.volumes[self.end - timedelta(days=i)] = 131
+        self.assertTrue(self.alerts()["suspected_leak"])
+        del self.volumes[self.end - timedelta(days=1)]
+        self.assertIsNone(self.alerts()["suspected_leak"])
+
+    def test_delayed_vacation_and_incomplete_history(self):
+        self.volumes = {self.end - timedelta(days=1): 25, self.end: 0}
+        self.assertIsNone(self.alerts()["high_usage"])
+        self.assertTrue(self.alerts(away_start="2025-02-08", away_end="2025-02-09")["away_usage"])
+        self.assertIsNone(self.alerts(away_start="2025-02-11", away_end="2025-02-12")["away_usage"])
+        self.assertFalse(self.alerts()["away_usage"])
+
+
 class TariffTests(unittest.TestCase):
     history = {
         "2025-01-08": {"price_per_m3": 4, "annual_fee": 730},

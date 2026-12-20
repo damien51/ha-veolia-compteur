@@ -22,6 +22,23 @@ from .models import DailyAverage, PeriodChange, WeekSummary, tariff_on
 
 PARALLEL_UPDATES = 0
 
+ADVANCED_UNITS = {
+    "previous_day": "L",
+    "previous_month": "m³",
+    "previous_year": "m³",
+    "day_change": PERCENTAGE,
+    "year_change": PERCENTAGE,
+    "max_day": "L",
+    "min_day": "L",
+    "max_month": "m³",
+    "min_month": "m³",
+    "average_90d": "L/j",
+    "average_year": "L/j",
+    "average_weekday": "L/j",
+    "average_weekend": "L/j",
+    "average_month": "m³",
+}
+
 AUDIT_UNITS = {
     "month_delta": "L",
     "year_delta": "L",
@@ -34,6 +51,16 @@ AUDIT_UNITS = {
 # Only the physical meter is a monotonic total. Daily volumes can go down,
 # and the month/year counters reset independently of Home Assistant.
 SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key,
+            translation_key=key,
+            native_unit_of_measurement=unit,
+            suggested_display_precision=3 if unit == "m³" else 2,
+            icon="mdi:chart-bar",
+        )
+        for key, unit in ADVANCED_UNITS.items()
+    ),
     SensorEntityDescription(
         key="forecast_daily_average",
         translation_key="forecast_daily_average",
@@ -122,7 +149,7 @@ SENSORS = (
             icon="mdi:currency-eur",
         )
         for period in (
-            "daily", "weekly", "monthly", "yearly",
+            "daily", "weekly", "monthly", "yearly", "previous_week", "previous_month",
             "forecast_month", "forecast_year", "forecast_average",
         )
     ),
@@ -187,6 +214,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def native_value(self) -> float | date | datetime | str | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self.entity_description.key in ADVANCED_UNITS:
+            return self.coordinator.data.advanced.get(self._source_key, (None, None))[0]
         if self._source_key.startswith("forecast_"):
             options = self.coordinator.entry.options
             return self.coordinator.data.forecasts(
@@ -229,6 +258,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data
+        if self._source_key in ADVANCED_UNITS:
+            return data.advanced.get(self._source_key, (None, None))[1]
         if self._source_key.startswith("forecast_"):
             return {"date_releve": data.reading_date.isoformat()} if data.reading_date else None
         if self._source_key in AUDIT_UNITS:

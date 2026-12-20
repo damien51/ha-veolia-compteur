@@ -12,7 +12,7 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 - **Home Assistant 2026.12 ou ultérieur**, avec [Recorder](https://www.home-assistant.io/integrations/recorder/) activé (configuration par défaut).
 - Un compte sur le portail national [eau.veolia.fr](https://www.eau.veolia.fr/) et un compteur télérelevé. Vérifiez que vous voyez des consommations **par jour** dans votre espace client.
-- L’intégration utilise le **premier abonnement** du compte. Elle ne propose ni sélection entre plusieurs contrats ni saisie d’un code de vérification par e-mail. Les portails locaux distincts ne sont pas pris en charge.
+- Ajoutez une entrée par abonnement. Les portails locaux distincts et les codes de vérification par e-mail ne sont pas pris en charge.
 
 ## Installation par le Marketplace
 
@@ -30,11 +30,19 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 5. Saisissez vos identifiants de l’espace client Veolia dans Home Assistant. Aucun compte développeur Veolia n’est nécessaire.
 
+### Plusieurs compteurs et diagnostics (1.11.0)
+
+Si le compte propose plusieurs abonnements exploitables, sélectionnez un numéro, puis répétez **Ajouter une intégration** pour les autres compteurs. Chaque entrée conserve ses propres tarifs, alertes et statistiques. L’ordre des contrats dans le portail ne change pas cette association.
+
+Utilisez **Reconfigurer** pour changer les identifiants du même abonnement. Si ce dernier disparaît du compte, la synchronisation s’arrête au lieu d’importer un autre compteur. Pour un autre contrat, ajoutez une nouvelle entrée.
+
+**Télécharger les diagnostics** fournit la plage et le nombre des relevés, les jours manquants, le nombre de tarifs datés et les échecs de synchronisation depuis le chargement (compteur consécutif et type de la dernière erreur). Le rapport de l’intégration exclut les identifiants, montants, volumes et dates d’absence.
+
 ### Installation manuelle
 
 Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 4 et 5.
 
-## Les 21 entités
+## Les 55 entités
 
 | Groupe | Informations |
 | --- | --- |
@@ -47,6 +55,13 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 | Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
 | Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
 
+### Statistiques avancées (1.12.0)
+
+- La veille du dernier relevé et son évolution utilisent deux dates consécutives. Une référence nulle ou absente ne donne pas de pourcentage. Le coût de la semaine précédente exige sept relevés.
+- Le mois précédent, son coût et l’année précédente reposent sur les totaux officiels. L’année précédente nécessite douze mois de contrat et de données. L’évolution annuelle compare seulement les mêmes mois terminés disponibles en entier pour les deux années (`mois_compares`). Les totaux de l’année précédente sont demandés au plus une fois par jour par chargement, sans créer de statistiques supplémentaires dans Énergie.
+- Les quatre records couvrent l’année en cours. Les attributs `date_releve` et `mois` indiquent la première occurrence. Le mois courant et les mois de contrat incomplets sont exclus des records et de la moyenne mensuelle.
+- Les moyennes sur 90 jours, du lundi au vendredi et du week-end ignorent les dates manquantes mais comptent les vrais zéros. Les deux dernières couvrent l’année en cours avec le détail par jour (`jour_iso_1_l` pour lundi à `jour_iso_7_l` pour dimanche). La moyenne journalière annuelle utilise les cumuls officiels et les jours calendaires sous contrat jusqu’au relevé.
+
 ### Prévisions (1.8.0)
 
 Huit capteurs indiquent la moyenne journalière du mois (L/j), les volumes projetés et restants du mois et de l’année (m³), les deux coûts projetés et le coût mensuel moyen (€). Les volumes restants commencent **le lendemain du dernier relevé publié**, même si la publication est en retard. Les prévisions ne sont pas ajoutées aux statistiques du tableau Énergie.
@@ -56,6 +71,12 @@ Huit capteurs indiquent la moyenne journalière du mois (L/j), les volumes proje
 - Coûts : tarifs applicables à chaque date, changements futurs inclus, et abonnement au prorata des jours sous contrat (365 ou 366 jours). Le coût mensuel moyen est le coût annuel projeté divisé par le nombre de mois sous contrat, mois partiel inclus.
 
 Sans relevé du mois en cours, les prévisions restent inconnues. Sans tarif, seuls les coûts sont inconnus.
+
+### Alertes différées (1.10.0)
+
+**Configurer → Surconsommation, fuite et vacances** permet de personnaliser trois capteurs binaires. Par défaut, la surconsommation signale un dépassement de 50 % sur la dernière journée publiée. La suspicion de fuite demande une hausse de plus de 30 % chaque jour pendant trois jours consécutifs. La référence est la moyenne des 30 jours précédant la période surveillée (14 valeurs minimum, moyenne non nulle). Une journée manquante dans la série surveillée donne un résultat inconnu.
+
+Pour les vacances, renseignez les dates incluses et la limite quotidienne (20 L par défaut). Le capteur conserve tout dépassement de la période, même publié après le retour. Effacez les deux dates pour le désactiver. Ces indicateurs utilisent les données différées, ne prouvent pas une fuite et ne déclenchent aucune notification automatique.
 
 ### Cohérence et fiabilité (1.7.3)
 

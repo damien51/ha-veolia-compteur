@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from aiohttp import ClientError
 from veolia_api import VeoliaAPI
-from veolia_api.constants import BACKEND_ISTEFR
+from veolia_api.constants import BACKEND_ISTEFR, GET, TYPE_FRONT
 from veolia_api.exceptions import (
     VeoliaAPIError,
     VeoliaAPIInvalidCredentialsError,
@@ -37,20 +37,64 @@ from .const import (
     HISTORY_MONTHS,
     PORTAL,
 )
-from .models import MeterData, month_start, parse_readings, restore_dates
+from .models import MeterData, month_start, parse_readings, restore_dates, subscriptions
 from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_login(hass: HomeAssistant, credentials: Mapping[str, str]) -> VeoliaAPI:
+class ChooseSubscription(Exception):
+    """Stop discovery before loading any meter's billing details."""
+
+    def __init__(self, choices):
+        super().__init__("Subscription selection required")
+        self.choices = tuple(choices)
+
+
+class SubscriptionClient(VeoliaAPI):
+    """Adapt the first-contract-only lookup in pinned veolia-api 2.1.1."""
+
+    selected: str | None = None
+
+    async def _account_json(self, path):
+        response = await self._send_request(url=f"{BACKEND_ISTEFR}/{path}", method=GET)
+        async with response:
+            if response.status == 401:
+                raise ConfigEntryAuthFailed("Session Veolia refusée")
+            if response.status != 200:
+                raise UpdateFailed("Compte Veolia indisponible")
+            return await response.json()
+
+    async def _get_client_data(self):
+        choices = subscriptions(await self._account_json(f"espace-client?type-front={TYPE_FRONT}"))
+        if not choices:
+            raise UpdateFailed("Aucun compteur Veolia exploitable")
+        if self.selected is None and len(choices) > 1:
+            raise ChooseSubscription(choices)
+        key = self.selected if self.selected is not None else next(iter(choices))
+        if key not in choices:
+            raise ConfigEntryAuthFailed("Abonnement absent de ce compte")
+        billing = await self._account_json(f"abonnements/{quote(key, safe='')}/facturation")
+        if not billing.get("numero_pds") or not billing.get("date_debut_abonnement"):
+            raise UpdateFailed("Contrat Veolia incomplet")
+        account = self.account_data
+        account.contact_id, account.tiers_id, account.numero_compteur = choices[key]
+        account.id_abonnement = key
+        account.numero_pds = billing["numero_pds"]
+        account.date_debut_abonnement = billing["date_debut_abonnement"]
+
+
+async def async_login(
+    hass: HomeAssistant, credentials: Mapping[str, str], selected: str | None = None
+) -> VeoliaAPI:
     """Authenticate without logging request bodies or authentication headers."""
-    client = VeoliaAPI(
+    client = SubscriptionClient(
         credentials[CONF_EMAIL],
         credentials[CONF_PASSWORD],
         session=async_get_clientsession(hass),
         portal_url=PORTAL,
     )
+    client.selected = selected
     # veolia-api 2.1.1 logs the complete login payload at DEBUG. Limit the
     # filter to this task and remove it even on cancellation or timeout.
     logger = logging.getLogger(VeoliaAPI.__module__)
@@ -126,7 +170,10 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self.entry = entry
         self._volumes: dict[date, float] = {}
         self._months: dict[date, list[dict]] = {}
+        self._prior_months: tuple[date, list[dict]] | None = None
         self._cost_lock = asyncio.Lock()
+        self.consecutive_failures = 0
+        self.last_failure = None
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, str(entry.unique_id))},
             manufacturer="Veolia",
@@ -173,7 +220,17 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                 _LOGGER.warning("Import des coûts Veolia impossible, nouvel essai à la prochaine synchronisation")
 
     async def _async_update_data(self) -> MeterData:
-        client = await async_login(self.hass, self.entry.data)
+        try:
+            data = await self._fetch_meter()
+        except Exception as exc:
+            self.consecutive_failures += 1
+            self.last_failure = type(exc).__name__
+            raise
+        self.consecutive_failures = 0
+        return data
+
+    async def _fetch_meter(self) -> MeterData:
+        client = await async_login(self.hass, self.entry.data, self.entry.unique_id)
         subscription = str(client.account_data.id_abonnement)
         if subscription != self.entry.unique_id:
             raise ConfigEntryAuthFailed("L’abonnement Veolia a changé")
@@ -208,6 +265,18 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                     daily.extend(months[month])
         except (ClientError, TimeoutError, OSError, ValueError):
             raise UpdateFailed("Téléchargement des relevés Veolia impossible") from None
+
+        # Optional comparative data must never block the current meter import.
+        if first_day.year < today.year:
+            if self._prior_months is None or self._prior_months[0] != today:
+                try:
+                    async with asyncio.timeout(10):
+                        prior = await _consumption(client, today.year - 1)
+                except (ClientError, TimeoutError, OSError, ValueError, UpdateFailed, ConfigEntryAuthFailed):
+                    prior = (self._prior_months[1] if self._prior_months and
+                             self._prior_months[0].year == today.year else [])
+                self._prior_months = (today, prior)
+            monthly = [*self._prior_months[1], *monthly]
 
         recorded = restore_dates(previous) if migrating else previous
         data, volumes = parse_readings(

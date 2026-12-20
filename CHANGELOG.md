@@ -1,0 +1,59 @@
+# Veolia Compteur v1.12.0 — Alertes, multi-abonnements et statistiques avancées
+
+Cette publication regroupe les développements 1.10, 1.11 et 1.12 depuis la [v1.9.0](https://github.com/damien51/ha-veolia-compteur/releases/tag/v1.9.0). La mise à jour est directe. Chaque compteur dispose de **19 nouvelles entités** : 3 alertes et 16 capteurs de statistiques, soit 55 entités au total.
+
+## Mise à jour
+
+1. Sauvegardez Home Assistant. La version minimale requise est **2026.12.0**.
+2. Mettez à jour via HACS ou décompressez `veolia_compteur.zip` dans `custom_components/` pour obtenir `custom_components/veolia_compteur/manifest.json`.
+3. Redémarrez Home Assistant et attendez la première synchronisation réussie. Les abonnements déjà configurés conservent leurs identifiants, leurs tarifs et leur historique. Il n’est pas nécessaire de les supprimer ni de les recréer.
+
+## 1.10 — Alertes de consommation
+
+Ouvrez **Configurer → Surconsommation, fuite et vacances** pour régler les seuils.
+
+| Capteur binaire | Déclenchement par défaut |
+| --- | --- |
+| Surconsommation | Dernière consommation journalière supérieure de plus de 50 % à la moyenne de référence. |
+| Suspicion de fuite | Dépassement de plus de 30 % chaque jour pendant 3 jours consécutifs. Durée réglable de 2 à 14 jours. |
+| Surconsommation pendant les vacances | Plus de 20 L sur au moins une journée de la période d’absence configurée. |
+
+Les deux premières alertes utilisent les 30 jours **précédant** la période surveillée. Il faut au moins 14 relevés de référence et une moyenne non nulle. Si la référence est insuffisante ou si une journée surveillée manque, le résultat reste inconnu.
+
+Les dates de vacances sont incluses, dans la limite de 366 jours. Un dépassement reste visible après le retour, même si Veolia le publie tardivement. Effacez les deux dates pour désactiver ce suivi.
+
+**Les alertes sont différées.** Elles dépendent de la publication des relevés journaliers et ne confirment pas une fuite en temps réel. Pour recevoir une notification, utilisez le passage du capteur à l’état « Problème » dans une automatisation.
+
+## 1.11 — Plusieurs abonnements, reconfiguration et diagnostics
+
+- **Choix du compteur :** si plusieurs abonnements sont disponibles, sélectionnez le numéro souhaité à l’ajout. Répétez l’opération pour chaque compteur. Les tarifs, alertes et statistiques sont propres à chaque entrée.
+- **Association stable :** la synchronisation recherche le numéro configuré, même si Veolia change l’ordre des contrats. Si ce numéro disparaît, l’import s’arrête au lieu d’enregistrer les données d’un autre compteur.
+- **Reconfiguration :** utilisez **Reconfigurer** pour changer les identifiants de connexion. Le compte doit toujours donner accès au même abonnement.
+- **Diagnostics :** le rapport indique l’état de synchronisation, les échecs consécutifs, le type de la dernière erreur, le nombre et la plage des relevés, les jours manquants et le nombre de tarifs datés. L’intégration n’y inclut pas les identifiants du compte, les volumes, les prix ni les dates de vacances.
+
+## 1.12 — 16 nouveaux capteurs de statistiques
+
+| Groupe | Nouveaux capteurs |
+| --- | --- |
+| Consommations (3) | Veille du dernier relevé, mois précédent, année précédente. |
+| Coûts estimés (2) | Semaine précédente et mois précédent, selon les tarifs applicables aux dates concernées. |
+| Évolutions (2) | Variation journalière et évolution annuelle à mois comparables. |
+| Records (4) | Minimum et maximum journaliers, minimum et maximum mensuels de l’année en cours. |
+| Moyennes (5) | 90 jours, moyenne journalière annuelle, lundi au vendredi, week-end et mois complets. |
+
+### Comment lire les résultats
+
+- **Comparaisons :** la variation journalière exige deux dates consécutives. La comparaison annuelle utilise uniquement les mêmes mois terminés et entièrement couverts par le contrat sur les deux années. L’attribut `mois_compares` indique lesquels. Une référence nulle ne produit pas de pourcentage.
+- **Historique :** le total de l’année précédente exige les 12 mois. Si l’archive annuelle est indisponible, la synchronisation des relevés actuels continue. Le coût de la semaine précédente exige 7 journées renseignées.
+- **Records :** les attributs `date_releve` et `mois` précisent la première occurrence en cas d’égalité. Les records mensuels et la moyenne des mois complets excluent le mois en cours et les mois de contrat partiels.
+- **Moyennes :** les calculs sur 90 jours, en semaine et le week-end ignorent les jours absents et comptent les vrais zéros. L’attribut `jours_comptabilises` précise la taille de l’échantillon. Le détail par jour utilise `jour_iso_1_l` (lundi) à `jour_iso_7_l` (dimanche). La moyenne annuelle repose sur les totaux officiels et les jours calendaires sous contrat jusqu’au dernier relevé.
+
+Les libellés et les formulaires sont disponibles en français et en anglais.
+
+## Vérifications
+
+- 26 tests unitaires sur données synthétiques.
+- Vérification des 19 nouvelles entités sur une installation Home Assistant avec un abonnement réel.
+- Sélection de plusieurs abonnements vérifiée par simulation, notamment lors d’un changement d’ordre ou de la disparition du contrat sélectionné.
+
+[Consulter les changements depuis la v1.9.0](https://github.com/damien51/ha-veolia-compteur/compare/v1.9.0...v1.12.0)

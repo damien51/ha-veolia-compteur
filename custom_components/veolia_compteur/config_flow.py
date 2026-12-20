@@ -9,6 +9,7 @@ import probatio
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -43,8 +44,8 @@ from .const import (
     INTERVAL_HOURS,
     NAME,
 )
-from .coordinator import async_login
-from .models import tariff_on
+from .coordinator import ChooseSubscription, async_login
+from .models import ALERT_DEFAULTS, tariff_on
 
 SCHEMA = probatio.Schema(
     {
@@ -77,19 +78,45 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         """Use the same checks as on first setup."""
         return await self.async_step_user(user_input)
 
+    async def async_step_reconfigure(self, user_input=None):
+        """Change credentials without remapping existing statistics."""
+        return await self.async_step_user(user_input)
+
+    async def async_step_subscription(self, user_input=None):
+        if user_input is not None and user_input["subscription"] in self._choices:
+            self._selected = user_input["subscription"]
+            return await self.async_step_user(self._credentials)
+        return self.async_show_form(
+            step_id="subscription",
+            data_schema=probatio.Schema({
+                probatio.Required("subscription"): SelectSelector(SelectSelectorConfig(
+                    mode=SelectSelectorMode.LIST, options=list(self._choices)
+                ))
+            }),
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Validate credentials and reject duplicate or different subscriptions."""
         errors: dict[str, str] = {}
         reauth = self.source == SOURCE_REAUTH
+        reconfigure = self.source == SOURCE_RECONFIGURE
+        entry = self._get_reauth_entry() if reauth else (
+            self._get_reconfigure_entry() if reconfigure else None
+        )
         if user_input is not None:
             credentials = {
                 CONF_EMAIL: user_input[CONF_EMAIL].strip(),
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
             try:
-                client = await async_login(self.hass, credentials)
+                selected = entry.unique_id if entry else getattr(self, "_selected", None)
+                client = await async_login(self.hass, credentials, selected)
+            except ChooseSubscription as choice:
+                self._credentials = credentials
+                self._choices = choice.choices
+                return await self.async_step_subscription()
             except ConfigEntryAuthFailed:
                 errors["base"] = "invalid_auth"
             except UpdateFailed:
@@ -97,17 +124,20 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 subscription = str(client.account_data.id_abonnement)
                 await self.async_set_unique_id(subscription)
-                if reauth:
+                if entry is not None:
                     self._abort_if_unique_id_mismatch()
                     return self.async_update_reload_and_abort(
-                        self._get_reauth_entry(), data_updates=credentials
+                        entry, data_updates=credentials,
+                        reason="reauth_successful" if reauth else "reconfigure_successful",
                     )
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
                     title=f"{NAME} {subscription}", data=credentials
                 )
+        self._selected = None
+        self._credentials = None
         return self.async_show_form(
-            step_id="reauth_confirm" if reauth else "user",
+            step_id="reauth_confirm" if reauth else "reconfigure" if reconfigure else "user",
             data_schema=SCHEMA,
             errors=errors,
         )
@@ -122,12 +152,47 @@ class VeoliaOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         options = self.config_entry.options
-        menu = ["settings"]
+        menu = ["settings", "alerts"]
         if options.get(CONF_PRICE_PER_M3) is not None:
             menu.append("add")
             if options.get(CONF_TARIFFS):
                 menu.append("history")
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_alerts(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            start, end = user_input.get("away_start"), user_input.get("away_end")
+            if bool(start) != bool(end) or (start and (
+                start > end or (date.fromisoformat(end) - date.fromisoformat(start)).days > 365
+            )):
+                errors["base"] = "invalid_away"
+            for key in ALERT_DEFAULTS:
+                value = user_input[key]
+                if not isfinite(value) or value < 0 or (
+                    key == "leak_days" and (not 2 <= value <= 14 or int(value) != value)
+                ):
+                    errors[key] = "invalid_threshold"
+            if not errors:
+                options = dict(self.config_entry.options)
+                for key in ("away_start", "away_end"):
+                    options.pop(key, None)
+                options.update(user_input)
+                return self.async_create_entry(title="", data=options)
+        fields = {
+            probatio.Required(key): NumberSelector(NumberSelectorConfig(
+                mode=NumberSelectorMode.BOX, min=2 if key == "leak_days" else 0,
+                step=1 if key == "leak_days" else "any",
+            )) for key in ALERT_DEFAULTS
+        }
+        fields[probatio.Optional("away_start")] = DateSelector()
+        fields[probatio.Optional("away_end")] = DateSelector()
+        return self.async_show_form(
+            step_id="alerts", errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(fields), {**ALERT_DEFAULTS, **self.config_entry.options, **(user_input or {})}
+            ),
+        )
 
     @property
     def _history(self):

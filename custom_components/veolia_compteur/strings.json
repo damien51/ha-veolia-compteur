@@ -4,7 +4,17 @@
     "step": {
       "user": {
         "title": "Connect your Veolia water meter",
-        "description": "Use your eau.veolia.fr customer account. This integration reads the first subscription on the account.",
+        "description": "Use your eau.veolia.fr customer account. If several subscriptions are available, choose one to add.",
+        "data": {"email": "Email", "password": "Password"}
+      },
+      "subscription": {
+        "title": "Choose a subscription",
+        "description": "Add the integration again for each additional meter.",
+        "data": {"subscription": "Subscription number"}
+      },
+      "reconfigure": {
+        "title": "Update Veolia credentials",
+        "description": "The account must still have access to the same subscription to preserve its history.",
         "data": {"email": "Email", "password": "Password"}
       },
       "reauth_confirm": {
@@ -20,6 +30,7 @@
     "abort": {
       "already_configured": "This subscription is already configured.",
       "unique_id_mismatch": "This account does not match the configured subscription.",
+      "reconfigure_successful": "Veolia credentials updated.",
       "reauth_successful": "Reconnected to Veolia."
     }
   },
@@ -30,8 +41,21 @@
         "description": "Set a base price before adding dated tariffs. Each period replaces the previous one from its effective date.",
         "menu_options": {
           "settings": "Synchronization and base tariff",
+          "alerts": "High usage, leaks and vacation",
           "add": "Add a dated tariff",
           "history": "View or edit tariff history"
+        }
+      },
+      "alerts": {
+        "title": "Delayed consumption alerts",
+        "description": "Compared with the 30 days before the monitored period. Enter both vacation dates inclusive (up to 366 days). Clear both to disable.",
+        "data": {
+          "high_percent": "High usage: increase above (%)",
+          "leak_percent": "Suspected leak: daily increase above (%)",
+          "leak_days": "Consecutive days required (2 to 14)",
+          "away_start": "First day away",
+          "away_end": "Last day away",
+          "away_limit": "Vacation limit (L/day)"
         }
       },
       "history": {
@@ -68,6 +92,8 @@
     },
     "error": {
       "duplicate_date": "A tariff already exists on this date. Edit it in the history.",
+      "invalid_away": "Enter both dates in order (up to 366 days) or clear both.",
+      "invalid_threshold": "Check the threshold or number of days.",
       "invalid_price": "Enter a valid price of zero or more.",
       "invalid_delay": "Enter a whole number of days, zero or more."
     }
@@ -77,10 +103,29 @@
       "refresh": {"name": "Refresh readings"}
     },
     "binary_sensor": {
+      "high_usage": {"name": "High consumption"},
+      "suspected_leak": {"name": "Suspected leak"},
+      "away_usage": {"name": "High consumption during vacation"},
       "consistency_problem": {"name": "Data inconsistency"},
       "reading_overdue": {"name": "Reading overdue"}
     },
     "sensor": {
+      "previous_day": {"name": "Consumption the day before the last reading"},
+      "previous_month": {"name": "Previous month consumption"},
+      "previous_year": {"name": "Previous year consumption"},
+      "previous_week_cost": {"name": "Estimated previous week cost"},
+      "previous_month_cost": {"name": "Estimated previous month cost"},
+      "day_change": {"name": "Daily change"},
+      "year_change": {"name": "Annual change for comparable months"},
+      "max_day": {"name": "Highest daily consumption this year"},
+      "min_day": {"name": "Lowest daily consumption this year"},
+      "max_month": {"name": "Highest monthly consumption this year"},
+      "min_month": {"name": "Lowest monthly consumption this year"},
+      "average_90d": {"name": "90-day daily average"},
+      "average_year": {"name": "Daily average this year"},
+      "average_weekday": {"name": "Monday to Friday average"},
+      "average_weekend": {"name": "Weekend average"},
+      "average_month": {"name": "Average over full months"},
       "last_sync": {"name": "Last successful synchronization"},
       "next_sync": {"name": "Next scheduled synchronization"},
       "index": {"name": "Meter index"},

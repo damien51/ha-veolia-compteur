@@ -91,6 +91,142 @@ def _period_change(
     )
 
 
+def subscriptions(payload):
+    """Keep distinct, complete account bindings. Ignore ambiguous duplicates."""
+    found = {}
+    ambiguous = set()
+    for contact in payload.get("contacts") or []:
+        for party in contact.get("tiers") or []:
+            for item in party.get("abonnements") or []:
+                number = item.get("id_abonnement")
+                binding = (contact.get("id_contact"), party.get("id"), item.get("numero_compteur"))
+                if not number or not all(binding):
+                    continue
+                key = str(number)
+                if not key.isascii() or not key.replace("-", "").isalnum() or len(key) > 64:
+                    continue
+                if key in found and found[key] != binding:
+                    ambiguous.add(key)
+                found[key] = binding
+    return {key: value for key, value in found.items() if key not in ambiguous}
+
+
+ALERT_DEFAULTS = {
+    "high_percent": 50,
+    "leak_percent": 30,
+    "leak_days": 3,
+    "away_limit": 20,
+}
+
+
+def usage_alerts(volumes, latest, options):
+    """Compare against an earlier baseline, excluding the whole suspect run."""
+    settings = {**ALERT_DEFAULTS, **options}
+    result = {}
+    for key, length, percent in (
+        ("high_usage", 1, settings["high_percent"]),
+        ("suspected_leak", int(settings["leak_days"]), settings["leak_percent"]),
+    ):
+        attrs = {"jours_requis": length}
+        result[key] = (None, attrs)
+        if latest is None:
+            continue
+        start = latest - timedelta(days=length - 1)
+        baseline = [volumes[d] for d in _days(start - timedelta(days=30), start - timedelta(days=1))
+                    if d in volumes]
+        attrs.update(date_releve=latest.isoformat(), jours_reference=len(baseline))
+        if len(baseline) < 14 or not sum(baseline):
+            continue
+        limit = sum(baseline) / len(baseline) * (100 + percent) / 100
+        attrs["seuil_l"] = round(limit, 2)
+        days = list(_days(start, latest))
+        if all(d in volumes for d in days):
+            result[key] = (all(volumes[d] > limit for d in days), attrs)
+
+    start, end = settings.get("away_start"), settings.get("away_end")
+    attrs = {"seuil_l": settings["away_limit"]}
+    result["away_usage"] = (False, attrs)
+    if start and end:
+        attrs.update(debut=start, fin=end)
+        if latest is None or latest.isoformat() < start:
+            result["away_usage"] = (None, attrs)
+        else:
+            last = min(latest, date.fromisoformat(end))
+            days = list(_days(date.fromisoformat(start), last))
+            excess = [d for d in days if d in volumes and volumes[d] > settings["away_limit"]]
+            attrs.update(jours_depassement=len(excess), dernier_jour_verifie=last.isoformat())
+            if excess:
+                attrs["dernier_depassement"] = excess[-1].isoformat()
+            complete = all(d in volumes for d in days)
+            result["away_usage"] = (True if excess else False if complete else None, attrs)
+    return result
+
+
+def advanced_statistics(volumes, latest, today, contract_start, totals, prior):
+    """Keep record dates and sample sizes alongside each numeric state."""
+    result = {}
+    first = max(contract_start, date(today.year, 1, 1))
+    complete = {m: v for m, v in totals.items()
+                if m < today.month and date(today.year, m, 1) >= first}
+    previous = month_start(today, 1)
+    previous_total = (totals if previous.year == today.year else prior).get(previous.month)
+    result["previous_month"] = (previous_total, {"mois": previous.isoformat()[:7]})
+    if len(prior) == 12 and contract_start <= date(today.year - 1, 1, 1):
+        result["previous_year"] = (round(sum(prior.values()), 6), {"annee": today.year - 1})
+    matched = sorted(m for m in complete if m in prior and
+                     date(today.year - 1, m, 1) >= contract_start)
+    reference = sum(prior[m] for m in matched)
+    current = sum(complete[m] for m in matched)
+    result["year_change"] = (
+        round((current / reference - 1) * 100, 2) if reference else None,
+        {"mois_compares": matched, "volume_actuel_m3": round(current, 6),
+         "volume_reference_m3": round(reference, 6)},
+    )
+    if complete:
+        result["average_month"] = (
+            round(sum(complete.values()) / len(complete), 3), {"mois_comptabilises": len(complete)}
+        )
+        for key, select in (("max_month", max), ("min_month", min)):
+            m = select(sorted(complete), key=complete.get)
+            result[key] = (complete[m], {"mois": f"{today.year}-{m:02}"})
+    if latest is None:
+        return result
+    before = latest - timedelta(days=1)
+    if before in volumes:
+        result["previous_day"] = (volumes[before], {"date_releve": before.isoformat()})
+        if volumes[before]:
+            result["day_change"] = (
+                round((volumes[latest] / volumes[before] - 1) * 100, 2),
+                {"date_releve": latest.isoformat(), "date_reference": before.isoformat()},
+            )
+    window = _daily_average(volumes, latest, 90)
+    result["average_90d"] = (window.litres_per_day, {
+        "debut_periode": window.start.isoformat(), "fin_periode": latest.isoformat(),
+        "jours_comptabilises": window.days,
+    })
+    days = sorted(d for d in volumes if first <= d <= latest)
+    if not days:
+        return result
+    for key, select in (("max_day", max), ("min_day", min)):
+        d = select(days, key=volumes.get)
+        result[key] = (volumes[d], {"date_releve": d.isoformat()})
+    for key, indices in (("average_weekday", range(5)), ("average_weekend", range(5, 7))):
+        group = [d for d in days if d.weekday() in indices]
+        if group:
+            attrs = {"jours_comptabilises": len(group)}
+            for i in indices:
+                values = [volumes[d] for d in group if d.weekday() == i]
+                if values:
+                    attrs[f"jour_iso_{i + 1}_l"] = round(sum(values) / len(values), 2)
+            result[key] = (round(sum(volumes[d] for d in group) / len(group), 2), attrs)
+    if latest.month == today.month and totals.keys() == set(range(first.month, today.month + 1)):
+        count = (latest - first).days + 1
+        result["average_year"] = (
+            round(sum(totals.values()) * 1000 / count, 2), {"jours_calendaires": count}
+        )
+    return result
+
+
 def tariff_on(day, price, fee, history=None):
     """Resolve the latest inclusive ISO date, falling back to legacy options."""
     if history:
@@ -134,6 +270,7 @@ class MeterData:
     year_totals_complete: bool
     daily_volumes: dict[date, float]
     month_totals: dict[int, float]
+    advanced: dict
 
     def _dated_cost(self, period, start, end, price, fee, history):
         """Use official monthly volumes unless a price boundary needs daily data."""
@@ -144,10 +281,12 @@ class MeterData:
             amount += _daily_fee(day, fixed)
             groups.setdefault(day.month, {})[day] = Decimal(str(rate))
         for month, rates in groups.items():
-            if period in ("monthly", "yearly"):
-                if month not in self.month_totals:
+            if period in ("monthly", "yearly", "previous_month"):
+                total = (self.advanced["previous_month"][0] if period == "previous_month"
+                         else self.month_totals.get(month))
+                if total is None:
                     return None
-                official = Decimal(str(self.month_totals[month]))
+                official = Decimal(str(total))
                 if len(set(rates.values())) == 1:
                     amount += official * next(iter(rates.values()))
                     continue
@@ -224,6 +363,16 @@ class MeterData:
             start = self.weekly.start
             end = self.weekly.last_reading
             volume = self.weekly.cubic_metres
+        elif period == "previous_week":
+            if self.previous_week is None or self.previous_week.days != 7:
+                return None
+            start = self.previous_week.start
+            end = self.previous_week.last_reading
+            volume = self.previous_week.cubic_metres
+        elif period == "previous_month":
+            start = month_start(self.billing_month, 1)
+            end = self.billing_month - timedelta(days=1)
+            volume = self.advanced["previous_month"][0]
         elif period == "daily":
             start = end
             volume = self.daily
@@ -385,10 +534,15 @@ def parse_readings(
             volumes[reading_day] = volume
 
     totals: dict[int, float] = {}
+    prior: dict[int, float] = {}
     for row in monthly:
         try:
             year, month = int(row["annee"]), int(row["mois"])
         except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if year == today.year - 1 and 1 <= month <= 12:
+            if (value := _volume(row, "consommation", "m3")) is not None:
+                prior[month] = value
             continue
         if year != today.year or not 1 <= month <= today.month:
             continue
@@ -430,6 +584,7 @@ def parse_readings(
         average_7d = _daily_average(history, latest, 7)
         average_30d = _daily_average(history, latest, 30)
     return MeterData(
+        advanced=advanced_statistics(published, last_volume_reading, today, contract_start, totals, prior),
         daily_volumes=published,
         month_totals=totals,
         year_totals_complete=totals.keys() == set(range(

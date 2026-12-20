@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from . import VeoliaEntry
 from .const import CONF_DELAY_LIMIT, DEFAULT_DELAY_LIMIT
 from .coordinator import VeoliaCoordinator
+from .models import usage_alerts
 
 PARALLEL_UPDATES = 0
 
@@ -20,7 +21,37 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: VeoliaEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     """Add the delay alert for this meter."""
-    async_add_entities([ReadingOverdue(entry), ConsistencyProblem(entry)])
+    async_add_entities([
+        ReadingOverdue(entry), ConsistencyProblem(entry),
+        *(UsageAlert(entry, key) for key in ("high_usage", "suspected_leak", "away_usage")),
+    ])
+
+
+class UsageAlert(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
+    """Delayed daily consumption warnings, not live leak detectors."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry, key):
+        super().__init__(entry.runtime_data)
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{entry.unique_id}_{key}"
+        self._attr_device_info = self.coordinator.device_info
+
+    def _result(self):
+        data = self.coordinator.data
+        return usage_alerts(data.daily_volumes, data.reading_date, self.coordinator.entry.options)[
+            self._attr_translation_key
+        ]
+
+    @property
+    def is_on(self):
+        return self._result()[0]
+
+    @property
+    def extra_state_attributes(self):
+        return self._result()[1]
 
 
 class ConsistencyProblem(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):

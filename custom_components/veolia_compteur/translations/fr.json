@@ -4,7 +4,17 @@
     "step": {
       "user": {
         "title": "Connecter ton compteur d’eau Veolia",
-        "description": "Utilise ton compte client eau.veolia.fr. L’intégration lit le premier abonnement rattaché à ce compte.",
+        "description": "Utilise ton compte eau.veolia.fr. Si plusieurs abonnements sont disponibles, choisis celui à ajouter.",
+        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+      },
+      "subscription": {
+        "title": "Choisir un abonnement",
+        "description": "Répète l’ajout de l’intégration pour chaque compteur.",
+        "data": {"subscription": "Numéro d’abonnement"}
+      },
+      "reconfigure": {
+        "title": "Modifier les identifiants Veolia",
+        "description": "Le compte doit conserver l’accès au même abonnement pour préserver son historique.",
         "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
       },
       "reauth_confirm": {
@@ -20,6 +30,7 @@
     "abort": {
       "already_configured": "Cet abonnement est déjà configuré.",
       "unique_id_mismatch": "Ce compte ne correspond pas à l’abonnement configuré.",
+      "reconfigure_successful": "Identifiants Veolia mis à jour.",
       "reauth_successful": "Connexion à Veolia rétablie."
     }
   },
@@ -30,8 +41,21 @@
         "description": "Renseigne d’abord le prix de base pour ajouter des tarifs datés. Chaque période remplace la précédente à partir de sa date d’effet.",
         "menu_options": {
           "settings": "Synchronisation et tarif de base",
+          "alerts": "Surconsommation, fuite et vacances",
           "add": "Ajouter un tarif daté",
           "history": "Consulter ou modifier l’historique"
+        }
+      },
+      "alerts": {
+        "title": "Alertes de consommation différées",
+        "description": "Comparaison aux 30 jours précédant la période surveillée. Pour les vacances, indique les deux dates incluses (366 jours maximum). Efface les deux pour désactiver.",
+        "data": {
+          "high_percent": "Surconsommation : hausse au-delà de (%)",
+          "leak_percent": "Suspicion de fuite : hausse quotidienne au-delà de (%)",
+          "leak_days": "Jours consécutifs requis (2 à 14)",
+          "away_start": "Premier jour d’absence",
+          "away_end": "Dernier jour d’absence",
+          "away_limit": "Seuil en vacances (L/j)"
         }
       },
       "history": {
@@ -68,6 +92,8 @@
     },
     "error": {
       "duplicate_date": "Un tarif existe déjà à cette date. Modifie-le depuis l’historique.",
+      "invalid_away": "Saisis deux dates dans l’ordre (366 jours maximum) ou efface les deux.",
+      "invalid_threshold": "Vérifie le seuil ou le nombre de jours.",
       "invalid_price": "Indique un prix valide supérieur ou égal à zéro.",
       "invalid_delay": "Indique un nombre entier de jours supérieur ou égal à zéro."
     }
@@ -77,10 +103,29 @@
       "refresh": {"name": "Actualiser les relevés"}
     },
     "binary_sensor": {
+      "high_usage": {"name": "Surconsommation"},
+      "suspected_leak": {"name": "Suspicion de fuite"},
+      "away_usage": {"name": "Surconsommation pendant les vacances"},
       "consistency_problem": {"name": "Anomalie de cohérence"},
       "reading_overdue": {"name": "Retard excessif"}
     },
     "sensor": {
+      "previous_day": {"name": "Consommation de la veille du dernier relevé"},
+      "previous_month": {"name": "Consommation du mois précédent"},
+      "previous_year": {"name": "Consommation de l’année précédente"},
+      "previous_week_cost": {"name": "Coût estimé de la semaine précédente"},
+      "previous_month_cost": {"name": "Coût estimé du mois précédent"},
+      "day_change": {"name": "Évolution journalière"},
+      "year_change": {"name": "Évolution annuelle à mois comparables"},
+      "max_day": {"name": "Maximum journalier de l’année"},
+      "min_day": {"name": "Minimum journalier de l’année"},
+      "max_month": {"name": "Maximum mensuel de l’année"},
+      "min_month": {"name": "Minimum mensuel de l’année"},
+      "average_90d": {"name": "Moyenne journalière sur 90 jours"},
+      "average_year": {"name": "Moyenne journalière de l’année"},
+      "average_weekday": {"name": "Moyenne du lundi au vendredi"},
+      "average_weekend": {"name": "Moyenne du week-end"},
+      "average_month": {"name": "Moyenne des mois complets"},
       "last_sync": {"name": "Dernière synchronisation réussie"},
       "next_sync": {"name": "Prochaine synchronisation prévue"},
       "index": {"name": "Index du compteur"},
