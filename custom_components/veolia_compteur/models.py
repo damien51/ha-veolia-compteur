@@ -1,6 +1,6 @@
 """Normalize Veolia readings without substituting zero for missing data."""
 
-from calendar import isleap
+from calendar import isleap, monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -110,6 +110,49 @@ class MeterData:
     average_7d: DailyAverage | None
     average_30d: DailyAverage | None
     audit: dict[str, Any]
+    year_totals_complete: bool
+
+    def forecasts(self, price: float | None, annual_fee: float) -> dict[str, float]:
+        """Project official totals from the last published day, never poll time."""
+        day = self.reading_date
+        month = self.billing_month
+        if day is None or day < self.contract_start or month_start(day) != month:
+            return {}
+        year_start = max(month.replace(month=1), self.contract_start)
+        month_first = max(month, self.contract_start)
+        month_end = month.replace(day=monthrange(day.year, day.month)[1])
+        year_end = date(day.year, 12, 31)
+        result = {}
+
+        def project(period, start, end, total, daily_m3):
+            remaining = daily_m3 * (end - day).days
+            volume = Decimal(str(total)) + remaining
+            result[f"forecast_{period}"] = round(float(volume), 6)
+            result[f"forecast_{period}_remaining"] = round(float(remaining), 6)
+            if price is None:
+                return
+            fee = Decimal(str(annual_fee)) * ((end - start).days + 1)
+            amount = volume * Decimal(str(price)) + fee / (366 if isleap(day.year) else 365)
+            result[f"forecast_{period}_cost"] = float(
+                amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
+            if period == "year":
+                result["forecast_average_cost"] = float(
+                    (amount / (13 - start.month)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                )
+
+        if self.monthly is not None:
+            rate = Decimal(str(self.monthly)) / ((day - month_first).days + 1)
+            result["forecast_daily_average"] = round(float(rate * 1000), 2)
+            project("month", month_first, month_end, self.monthly, rate)
+
+        if self.yearly is not None and self.year_totals_complete:
+            avg = self.average_30d
+            if day == year_end:
+                project("year", year_start, year_end, self.yearly, Decimal(0))
+            elif avg and avg.end == day and avg.start >= self.contract_start and avg.days == 30:
+                project("year", year_start, year_end, self.yearly, Decimal(str(avg.litres_per_day)) / 1000)
+        return result
 
     def estimated_cost(
         self, period: str, price: float | None, annual_fee: float
@@ -327,6 +370,9 @@ def parse_readings(
         average_7d = _daily_average(history, latest, 7)
         average_30d = _daily_average(history, latest, 30)
     return MeterData(
+        year_totals_complete=totals.keys() == set(range(
+            max(contract_start, date(today.year, 1, 1)).month, today.month + 1
+        )),
         audit=audit,
         contract_start=contract_start,
         billing_month=month_start(today),

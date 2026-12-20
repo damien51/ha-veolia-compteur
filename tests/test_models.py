@@ -1,6 +1,6 @@
 """Synthetic daily readings; no Home Assistant runtime needed."""
 
-from datetime import date
+from datetime import date, timedelta
 import importlib.util
 from pathlib import Path
 import sys
@@ -15,6 +15,49 @@ spec.loader.exec_module(models)
 
 def row(day, litres, index):
     return {"date_releve": day, "consommation": {"litre": litres}, "index": {"m3": index}}
+
+
+class ForecastTests(unittest.TestCase):
+    def forecast(self, end=date(2024, 2, 15), today=None, start=date(2024, 1, 1),
+                 days=30, totals=(5, 3), price=2):
+        readings = [row((end - timedelta(days=i)).isoformat(), 100, 20)
+                    for i in range(days)]
+        monthly = [{"annee": end.year, "mois": end.month - i, "consommation": {"m3": v}}
+                   for i, v in enumerate(reversed(totals))]
+        data, _ = models.parse_readings(readings, monthly, start, today or end,
+                                        contract_start=start)
+        return data.forecasts(price, 366)
+
+    def test_leap_year_delayed_publication_and_official_baseline(self):
+        self.assertEqual(self.forecast(today=date(2024, 2, 19)), {
+            "forecast_daily_average": 200,
+            "forecast_month": 5.8, "forecast_month_remaining": 2.8,
+            "forecast_month_cost": 40.6,
+            "forecast_year": 40, "forecast_year_remaining": 32,
+            "forecast_year_cost": 446, "forecast_average_cost": 37.17,
+        })
+
+    def test_partial_contract(self):
+        result = self.forecast(start=date(2024, 2, 11), totals=(1,))
+        self.assertEqual(result["forecast_month_cost"], 26.6)
+        self.assertNotIn("forecast_year", result)
+
+    def test_missing_month_or_day(self):
+        for result in (self.forecast(days=29), self.forecast(totals=(3,))):
+            self.assertNotIn("forecast_year", result)
+            self.assertEqual(result["forecast_month"], 5.8)
+        self.assertEqual(self.forecast(today=date(2024, 3, 1)), {})
+
+    def test_no_tariff_and_zero(self):
+        result = self.forecast(price=None, totals=(5, 0))
+        self.assertEqual(result["forecast_month"], 0)
+        self.assertFalse(any(key.endswith("_cost") for key in result))
+
+    def test_closed_year(self):
+        result = self.forecast(end=date(2024, 12, 31), start=date(2024, 12, 21),
+                               days=11, totals=(2,))
+        self.assertEqual(result["forecast_year_remaining"], 0)
+        self.assertEqual(result["forecast_average_cost"], 15)
 
 
 class AuditTests(unittest.TestCase):

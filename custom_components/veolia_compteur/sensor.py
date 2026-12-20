@@ -34,6 +34,13 @@ AUDIT_UNITS = {
 # Only the physical meter is a monotonic total. Daily volumes can go down,
 # and the month/year counters reset independently of Home Assistant.
 SENSORS = (
+    SensorEntityDescription(
+        key="forecast_daily_average",
+        translation_key="forecast_daily_average",
+        native_unit_of_measurement="L/j",
+        suggested_display_precision=2,
+        icon="mdi:water",
+    ),
     *(
         SensorEntityDescription(
             key=key,
@@ -99,7 +106,11 @@ SENSORS = (
             suggested_display_precision=3,
             icon="mdi:water",
         )
-        for key in ("weekly", "previous_week", "monthly", "yearly")
+        for key in (
+            "weekly", "previous_week", "monthly", "yearly",
+            "forecast_month", "forecast_month_remaining",
+            "forecast_year", "forecast_year_remaining",
+        )
     ),
     *(
         SensorEntityDescription(
@@ -110,7 +121,10 @@ SENSORS = (
             suggested_display_precision=2,
             icon="mdi:currency-eur",
         )
-        for period in ("daily", "weekly", "monthly", "yearly")
+        for period in (
+            "daily", "weekly", "monthly", "yearly",
+            "forecast_month", "forecast_year", "forecast_average",
+        )
     ),
     *(
         SensorEntityDescription(
@@ -173,6 +187,11 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def native_value(self) -> float | date | datetime | str | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._source_key.startswith("forecast_"):
+            options = self.coordinator.entry.options
+            return self.coordinator.data.forecasts(
+                options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0)
+            ).get(self.entity_description.key)
         if self._source_key in AUDIT_UNITS:
             return self.coordinator.data.audit[self._source_key]
         if self._source_key == "water_price":
@@ -204,6 +223,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data
+        if self._source_key.startswith("forecast_"):
+            return {"date_releve": data.reading_date.isoformat()} if data.reading_date else None
         if self._source_key in AUDIT_UNITS:
             return data.audit.get(self._source_key + "_attributes")
         if self.entity_description.key == "reading_delay":

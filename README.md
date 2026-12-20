@@ -47,6 +47,16 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 | Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
 | Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
 
+### Prévisions (1.8.0)
+
+Huit capteurs indiquent la moyenne journalière du mois (L/j), les volumes projetés et restants du mois et de l’année (m³), les deux coûts projetés et le coût mensuel moyen (€). Les volumes restants commencent **le lendemain du dernier relevé publié**, même si la publication est en retard. Les prévisions ne sont pas ajoutées aux statistiques du tableau Énergie.
+
+- Mois : le cumul officiel divisé par les jours écoulés sous contrat donne la moyenne utilisée jusqu’à la fin du mois.
+- Année : au cumul officiel s’ajoute la moyenne des 30 derniers jours multipliée par les jours restants. Les totaux de tous les mois sous contrat et 30 jours de volumes sont nécessaires (sauf au 31 décembre pour la moyenne glissante).
+- Coûts : tarif actuel et abonnement au prorata des jours sous contrat (365 ou 366 jours). Le coût mensuel moyen est le coût annuel projeté divisé par le nombre de mois sous contrat, mois partiel inclus.
+
+Sans relevé du mois en cours, les prévisions restent inconnues. Sans tarif, seuls les coûts sont inconnus.
+
 ### Cohérence et fiabilité (1.7.3)
 
 Les écarts mensuel et annuel sont la somme des volumes journaliers disponibles moins les totaux Veolia, en litres. Le pourcentage annuel utilise le total officiel comme référence (inconnu si nul). Si un mois entier manque, l’écart annuel reste inconnu. L’alerte signale les écarts même s’ils se compensent, les doublons contradictoires ou les journées manquantes après rapprochement.
