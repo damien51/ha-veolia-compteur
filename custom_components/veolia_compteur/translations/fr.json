@@ -26,7 +26,37 @@
   "options": {
     "step": {
       "init": {
-        "title": "Synchronisation et tarif de l’eau",
+        "title": "Veolia Compteur",
+        "description": "Renseigne d’abord le prix de base pour ajouter des tarifs datés. Chaque période remplace la précédente à partir de sa date d’effet.",
+        "menu_options": {
+          "settings": "Synchronisation et tarif de base",
+          "add": "Ajouter un tarif daté",
+          "history": "Consulter ou modifier l’historique"
+        }
+      },
+      "history": {
+        "title": "Historique des tarifs",
+        "data": {"period": "Date d’effet, prix et abonnement annuel"}
+      },
+      "manage": {
+        "title": "Gérer cette période",
+        "menu_options": {"edit": "Modifier le tarif", "remove": "Supprimer la période"}
+      },
+      "remove": {
+        "title": "Confirmer la suppression",
+        "description": "Supprimer le tarif du {date} ? Le tarif précédent s’appliquera jusqu’au prochain changement."
+      },
+      "add": {
+        "title": "Nouveau tarif",
+        "data": {"effective": "Date d’effet incluse"}
+      },
+      "edit": {
+        "title": "Tarif de la période",
+        "description": "Les deux montants sont préremplis. Garde le montant existant si seul l’autre change.",
+        "data": {"effective": "Date d’effet incluse", "price_per_m3": "Prix TTC du m³", "annual_fee": "Abonnement annuel TTC"}
+      },
+      "settings": {
+        "title": "Synchronisation et tarif de base",
         "description": "L’alerte s’active si le retard du dernier relevé dépasse le seuil. Changer la fréquence déclenche une actualisation. Les tarifs sont facultatifs : indique le prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’à la dernière journée de consommation incluse.",
         "data": {
           "interval_hours": "Intervalle de synchronisation",
@@ -37,6 +67,7 @@
       }
     },
     "error": {
+      "duplicate_date": "Un tarif existe déjà à cette date. Modifie-le depuis l’historique.",
       "invalid_price": "Indique un prix valide supérieur ou égal à zéro.",
       "invalid_delay": "Indique un nombre entier de jours supérieur ou égal à zéro."
     }

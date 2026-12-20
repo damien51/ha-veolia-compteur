@@ -17,6 +17,51 @@ def row(day, litres, index):
     return {"date_releve": day, "consommation": {"litre": litres}, "index": {"m3": index}}
 
 
+class TariffTests(unittest.TestCase):
+    history = {
+        "2025-01-08": {"price_per_m3": 4, "annual_fee": 730},
+        "2025-01-10": {"price_per_m3": 0, "annual_fee": 0},
+    }
+
+    def readings(self, total=8000):
+        start = date(2025, 1, 1)
+        return models.parse_readings(
+            [row(f"2025-01-{i:02}", 1000, i) for i in range(1, 9)],
+            [{"annee": 2025, "mois": 1, "consommation": {"litre": total}}],
+            start, date(2025, 1, 11), contract_start=start,
+        )
+
+    def test_calendar_boundaries(self):
+        data, _ = self.readings()
+        for period, expected in (("daily", 6), ("weekly", 12), ("monthly", 27), ("yearly", 27)):
+            self.assertEqual(data.estimated_cost(period, 2, 365, self.history), expected)
+        self.assertEqual(data.forecasts(2, 365, self.history)["forecast_month_cost"], 33)
+        self.assertEqual(models.tariff_on(date(2025, 1, 10), 2, 365, self.history), (0, 0))
+
+    def test_conflict_and_fee_only(self):
+        data, _ = self.readings(9000)
+        self.assertIsNone(data.estimated_cost("monthly", 2, 365, self.history))
+        self.assertNotIn("forecast_month_cost", data.forecasts(2, 365, self.history))
+        self.assertEqual(data.estimated_cost("monthly", 4, 365, self.history), 45)
+
+    def test_reprice_and_delete(self):
+        _, volumes = self.readings()
+        start = date(2025, 1, 1)
+        original = models.cost_updates({}, volumes, start, 2, 365)
+        previous = {d: (v, s) for d, v, s in original}
+        changes = models.cost_updates(previous, volumes, start, 2, 365, self.history)
+        self.assertEqual(changes, [(date(2025, 1, 8), 6, 27)])
+        previous[changes[0][0]] = (6, 27)
+        self.assertEqual(models.cost_updates(previous, volumes, start, 2, 365, {}), original[-1:])
+
+    def test_year_boundary_with_gap(self):
+        first = date(2024, 12, 31)
+        last = date(2025, 1, 2)
+        history = {"2025-01-01": {"price_per_m3": 3, "annual_fee": 730}}
+        changes = models.cost_updates({}, {first: 1000, last: 1000}, first, 1, 366, history)
+        self.assertEqual(changes, [(first, 2, 2), (date(2025, 1, 1), 2, 4), (last, 5, 9)])
+
+
 class ForecastTests(unittest.TestCase):
     def forecast(self, end=date(2024, 2, 15), today=None, start=date(2024, 1, 1),
                  days=30, totals=(5, 3), price=2):

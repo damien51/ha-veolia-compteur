@@ -16,9 +16,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import VeoliaEntry
-from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3
+from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, CONF_TARIFFS
 from .coordinator import VeoliaCoordinator
-from .models import DailyAverage, PeriodChange, WeekSummary
+from .models import DailyAverage, PeriodChange, WeekSummary, tariff_on
 
 PARALLEL_UPDATES = 0
 
@@ -172,7 +172,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""
         await super().async_added_to_hass()
-        if self.entity_description.key == "reading_delay":
+        if self.entity_description.key in ("reading_delay", "water_price"):
             self.async_on_remove(
                 async_track_time_change(
                     self.hass, self._midnight, hour=0, minute=0, second=0
@@ -190,12 +190,17 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self._source_key.startswith("forecast_"):
             options = self.coordinator.entry.options
             return self.coordinator.data.forecasts(
-                options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0)
+                options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0),
+                options.get(CONF_TARIFFS),
             ).get(self.entity_description.key)
         if self._source_key in AUDIT_UNITS:
             return self.coordinator.data.audit[self._source_key]
         if self._source_key == "water_price":
-            return self.coordinator.entry.options.get(CONF_PRICE_PER_M3)
+            options = self.coordinator.entry.options
+            return tariff_on(
+                dt_util.now().date(), options.get(CONF_PRICE_PER_M3),
+                options.get(CONF_ANNUAL_FEE, 0.0), options.get(CONF_TARIFFS),
+            )[0]
         if self._source_key == "last_sync":
             return self.coordinator.last_update_success_time
         if self._source_key == "next_sync":
@@ -209,6 +214,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
                 self._source_key,
                 options.get(CONF_PRICE_PER_M3),
                 options.get(CONF_ANNUAL_FEE, 0.0),
+                options.get(CONF_TARIFFS),
             )
         value = getattr(self.coordinator.data, self._source_key)
         if isinstance(value, DailyAverage):

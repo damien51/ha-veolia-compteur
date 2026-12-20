@@ -53,7 +53,7 @@ Huit capteurs indiquent la moyenne journalière du mois (L/j), les volumes proje
 
 - Mois : le cumul officiel divisé par les jours écoulés sous contrat donne la moyenne utilisée jusqu’à la fin du mois.
 - Année : au cumul officiel s’ajoute la moyenne des 30 derniers jours multipliée par les jours restants. Les totaux de tous les mois sous contrat et 30 jours de volumes sont nécessaires (sauf au 31 décembre pour la moyenne glissante).
-- Coûts : tarif actuel et abonnement au prorata des jours sous contrat (365 ou 366 jours). Le coût mensuel moyen est le coût annuel projeté divisé par le nombre de mois sous contrat, mois partiel inclus.
+- Coûts : tarifs applicables à chaque date, changements futurs inclus, et abonnement au prorata des jours sous contrat (365 ou 366 jours). Le coût mensuel moyen est le coût annuel projeté divisé par le nombre de mois sous contrat, mois partiel inclus.
 
 Sans relevé du mois en cours, les prévisions restent inconnues. Sans tarif, seuls les coûts sont inconnus.
 
@@ -91,12 +91,20 @@ L’historique en euros est estimé à partir des relevés journaliers. L’abon
 
 ## Renseigner les tarifs
 
-Dans **Paramètres → Appareils et services → Veolia Compteur → Configurer**, indiquez :
+Dans **Paramètres → Appareils et services → Veolia Compteur → Configurer → Synchronisation et tarif de base**, indiquez :
 
 - le **prix TTC du m³**, assainissement et redevances variables compris, hors part fixe ;
 - le **montant annuel TTC des abonnements** eau et assainissement, ou `0` pour les exclure.
 
-Sans prix au m³, les quatre estimations restent inconnues et la statistique de coût n’est pas créée. L’abonnement est réparti sur 365 ou 366 jours. **Modifier les tarifs recalcule les coûts des 12 derniers mois calendaires au maximum**, mois courant inclus, sans redémarrage. Les périodes antérieures restent au tarif déjà enregistré. Les changements de tarif en cours d’année et les tranches tarifaires peuvent donc créer un écart avec la facture.
+Sans prix au m³, les coûts restent inconnus et la statistique de coût n’est pas créée. L’abonnement est réparti sur 365 ou 366 jours.
+
+### Historique des tarifs (1.9.0)
+
+Le tarif déjà configuré devient le tarif de base. Pour une évolution, choisissez **Ajouter un tarif daté** dans **Configurer**. La date d’effet est incluse. Le prix et l’abonnement sont préremplis avec les valeurs applicables à cette date. Chaque période conserve ses deux montants jusqu’à la suivante. Le capteur de prix bascule à minuit local, indépendamment du retard de publication.
+
+Dans **Consulter ou modifier l’historique**, sélectionnez une période pour corriger ses montants, déplacer sa date ou confirmer sa suppression. Le tarif précédent reprend alors effet. **Le recalcul des statistiques de coût couvre au maximum 12 mois calendaires**, mois courant inclus, sans redémarrage. Les statistiques antérieures sont conservées.
+
+Pour un mois à prix variable, le coût mensuel et le coût annuel utilisent les volumes de chaque jour. Si les jours sont incomplets ou leur somme diffère du total officiel de ce mois, ces coûts et leurs projections restent inconnus. Les statistiques Énergie continuent de valoriser les volumes journaliers disponibles. Les tranches tarifaires ne sont pas prises en charge.
 
 ## Aide et confidentialité
 

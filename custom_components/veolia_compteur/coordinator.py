@@ -30,6 +30,7 @@ from .const import (
     CONF_ANNUAL_FEE,
     CONF_INTERVAL_HOURS,
     CONF_PRICE_PER_M3,
+    CONF_TARIFFS,
     CORRECTION_WINDOW,
     DEFAULT_INTERVAL_HOURS,
     DOMAIN,
@@ -166,6 +167,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                     start,
                     price,
                     options.get(CONF_ANNUAL_FEE, 0.0),
+                    options.get(CONF_TARIFFS),
                 )
             except HomeAssistantError:
                 _LOGGER.warning("Import des coûts Veolia impossible, nouvel essai à la prochaine synchronisation")

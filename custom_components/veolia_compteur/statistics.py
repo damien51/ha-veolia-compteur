@@ -109,11 +109,12 @@ async def async_store_costs(
     start: date,
     price: float,
     annual_fee: float,
+    history=None,
 ) -> None:
     """Use daily readings, including unchanged ones on the initial cost import."""
     source = cost_statistic_id(subscription)
     previous = await async_previous(hass, source)
-    updates = cost_updates(previous, volumes, start, price, annual_fee)
+    updates = cost_updates(previous, volumes, start, price, annual_fee, history)
     if not updates:
         return
     _submit(hass, _cost_metadata(subscription), updates)

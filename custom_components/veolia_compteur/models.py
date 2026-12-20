@@ -91,6 +91,27 @@ def _period_change(
     )
 
 
+def tariff_on(day, price, fee, history=None):
+    """Resolve the latest inclusive ISO date, falling back to legacy options."""
+    if history:
+        stamp = day.isoformat()
+        key = max((k for k in history if k <= stamp), default=None)
+        if key:
+            row = history[key]
+            return row["price_per_m3"], row["annual_fee"]
+    return price, fee
+
+
+def _days(start, end):
+    while start <= end:
+        yield start
+        start += timedelta(days=1)
+
+
+def _daily_fee(day, fee):
+    return Decimal(str(fee)) / (366 if isleap(day.year) else 365)
+
+
 @dataclass(frozen=True, slots=True)
 class MeterData:
     """Current values, with separate dates for the volume and the meter index."""
@@ -111,8 +132,36 @@ class MeterData:
     average_30d: DailyAverage | None
     audit: dict[str, Any]
     year_totals_complete: bool
+    daily_volumes: dict[date, float]
+    month_totals: dict[int, float]
 
-    def forecasts(self, price: float | None, annual_fee: float) -> dict[str, float]:
+    def _dated_cost(self, period, start, end, price, fee, history):
+        """Use official monthly volumes unless a price boundary needs daily data."""
+        amount = Decimal(0)
+        groups = {}
+        for day in _days(start, end):
+            rate, fixed = tariff_on(day, price, fee, history)
+            amount += _daily_fee(day, fixed)
+            groups.setdefault(day.month, {})[day] = Decimal(str(rate))
+        for month, rates in groups.items():
+            if period in ("monthly", "yearly"):
+                if month not in self.month_totals:
+                    return None
+                official = Decimal(str(self.month_totals[month]))
+                if len(set(rates.values())) == 1:
+                    amount += official * next(iter(rates.values()))
+                    continue
+                if not rates.keys() <= self.daily_volumes.keys():
+                    return None
+                litres = sum(Decimal(str(self.daily_volumes[d])) for d in rates)
+                if abs(litres - official * 1000) > Decimal("0.000001"):
+                    return None
+            for day, rate in rates.items():
+                if day in self.daily_volumes:
+                    amount += Decimal(str(self.daily_volumes[day])) * rate / 1000
+        return amount
+
+    def forecasts(self, price: float | None, annual_fee: float, history=None) -> dict[str, float]:
         """Project official totals from the last published day, never poll time."""
         day = self.reading_date
         month = self.billing_month
@@ -131,8 +180,16 @@ class MeterData:
             result[f"forecast_{period}_remaining"] = round(float(remaining), 6)
             if price is None:
                 return
-            fee = Decimal(str(annual_fee)) * ((end - start).days + 1)
-            amount = volume * Decimal(str(price)) + fee / (366 if isleap(day.year) else 365)
+            if history:
+                amount = self._dated_cost(period + "ly", start, day, price, annual_fee, history)
+                if amount is None:
+                    return
+                for future in _days(day + timedelta(days=1), end):
+                    rate, fixed = tariff_on(future, price, annual_fee, history)
+                    amount += daily_m3 * Decimal(str(rate)) + _daily_fee(future, fixed)
+            else:
+                fee = Decimal(str(annual_fee)) * ((end - start).days + 1)
+                amount = volume * Decimal(str(price)) + fee / (366 if isleap(day.year) else 365)
             result[f"forecast_{period}_cost"] = float(
                 amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             )
@@ -155,7 +212,7 @@ class MeterData:
         return result
 
     def estimated_cost(
-        self, period: str, price: float | None, annual_fee: float
+        self, period: str, price: float | None, annual_fee: float, history=None
     ) -> float | None:
         """Price the published volume and prorate the fee through the reading."""
         if price is None:
@@ -185,6 +242,9 @@ class MeterData:
             # The first reading of the calendar month/year has not arrived yet.
             return None
 
+        if history:
+            amount = self._dated_cost(period, start, end, price, annual_fee, history)
+            return None if amount is None else float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
         cubic_metres = Decimal(str(volume))
         if period == "daily":
             cubic_metres /= 1000
@@ -370,6 +430,8 @@ def parse_readings(
         average_7d = _daily_average(history, latest, 7)
         average_30d = _daily_average(history, latest, 30)
     return MeterData(
+        daily_volumes=published,
+        month_totals=totals,
         year_totals_complete=totals.keys() == set(range(
             max(contract_start, date(today.year, 1, 1)).month, today.month + 1
         )),
@@ -397,21 +459,21 @@ def cost_updates(
     start: date,
     price: float,
     annual_fee: float,
+    history=None,
 ) -> list[tuple[date, float, float]]:
     """Reprice a calendar window without resetting the sum of earlier costs."""
     if not volumes or (last := max(volumes)) < start:
         return []
     baseline = max((day for day in previous if day < start), default=None)
     running = Decimal(str(previous[baseline][1])) if baseline else Decimal(0)
-    per_litre = Decimal(str(price)) / 1000
-    fee = Decimal(str(annual_fee))
     changes = []
     day = start
     while day <= last:
         # A gap incurs only the fixed charge until the volume is published.
-        amount = fee / (366 if isleap(day.year) else 365)
+        rate, fee = tariff_on(day, price, annual_fee, history)
+        amount = _daily_fee(day, fee)
         if day in volumes:
-            amount += Decimal(str(volumes[day])) * per_litre
+            amount += Decimal(str(volumes[day])) * Decimal(str(rate)) / 1000
         running += amount
         # Do not accumulate a full year of daily rounding errors.
         state, total = round(float(amount), 8), round(float(running), 8)

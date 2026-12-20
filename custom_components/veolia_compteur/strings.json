@@ -26,7 +26,37 @@
   "options": {
     "step": {
       "init": {
-        "title": "Synchronization and water price",
+        "title": "Veolia Compteur",
+        "description": "Set a base price before adding dated tariffs. Each period replaces the previous one from its effective date.",
+        "menu_options": {
+          "settings": "Synchronization and base tariff",
+          "add": "Add a dated tariff",
+          "history": "View or edit tariff history"
+        }
+      },
+      "history": {
+        "title": "Tariff history",
+        "data": {"period": "Effective date, price and annual fee"}
+      },
+      "manage": {
+        "title": "Manage period",
+        "menu_options": {"edit": "Edit tariff", "remove": "Delete period"}
+      },
+      "remove": {
+        "title": "Confirm deletion",
+        "description": "Delete the tariff starting on {date}? The previous tariff will apply until the next change."
+      },
+      "add": {
+        "title": "New tariff",
+        "data": {"effective": "Effective date (inclusive)"}
+      },
+      "edit": {
+        "title": "Period tariff",
+        "description": "Both amounts are prefilled. Keep the existing amount if only the other one changes.",
+        "data": {"effective": "Effective date (inclusive)", "price_per_m3": "Price per cubic metre including tax", "annual_fee": "Annual fixed fee including tax"}
+      },
+      "settings": {
+        "title": "Synchronization and base tariff",
         "description": "The alert turns on when the last daily reading is older than the limit. Changing the interval triggers a refresh. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last consumption day, inclusive.",
         "data": {
           "interval_hours": "Refresh interval",
@@ -37,6 +67,7 @@
       }
     },
     "error": {
+      "duplicate_date": "A tariff already exists on this date. Edit it in the history.",
       "invalid_price": "Enter a valid price of zero or more.",
       "invalid_delay": "Enter a whole number of days, zero or more."
     }
