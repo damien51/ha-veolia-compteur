@@ -116,7 +116,11 @@ class MeterData:
         """Price the published volume and prorate the fee through the reading."""
         if price is None:
             return None
-        end = self.reading_date
+        # Veolia publishes the reading taken on D; its volume covers day D-1.
+        end = (
+            self.reading_date - timedelta(days=1)
+            if self.reading_date is not None else None
+        )
         if period == "weekly":
             if self.weekly is None:
                 return None
@@ -188,17 +192,26 @@ def parse_readings(
     """Keep the latest valid published values, including genuine zeroes."""
     volumes: dict[date, float] = {}
     indexes: dict[date, float] = {}
+    last_volume_reading: date | None = None
     for row in daily:
         try:
-            day = date.fromisoformat(str(row.get("date_releve"))[:10])
+            reading_day = date.fromisoformat(str(row.get("date_releve"))[:10])
         except ValueError:
             continue
-        if not start <= day <= today:
+        if not start <= reading_day <= today:
+            continue
+        if (index := _volume(row, "index", "m3")) is not None:
+            indexes[reading_day] = index
+        # The row dated D is the reading taken on D: the volume it carries was
+        # consumed on D-1. This matches Veolia's monthly totals and lets the
+        # daily statistics fall on the calendar day of actual consumption.
+        consumption_day = reading_day - timedelta(days=1)
+        if not start <= consumption_day <= today:
             continue
         if (volume := _volume(row, "consommation", "litre")) is not None:
-            volumes[day] = volume
-        if (index := _volume(row, "index", "m3")) is not None:
-            indexes[day] = index
+            volumes[consumption_day] = volume
+            if last_volume_reading is None or reading_day > last_volume_reading:
+                last_volume_reading = reading_day
 
     totals: dict[int, float] = {}
     for row in monthly:
@@ -211,7 +224,6 @@ def parse_readings(
         if (value := _volume(row, "consommation", "m3")) is not None:
             totals[month] = value
 
-    last_volume = max(volumes, default=None)
     last_index = max(indexes, default=None)
     # Keep previously published days if a response omits them temporarily.
     # Fresh corrections replace the old volume; never add a cumulative sum.
@@ -249,8 +261,11 @@ def parse_readings(
         billing_month=month_start(today),
         index=indexes[last_index] if last_index else None,
         index_date=last_index,
-        daily=volumes[last_volume] if last_volume else None,
-        reading_date=last_volume,
+        daily=(
+            volumes[last_volume_reading - timedelta(days=1)]
+            if last_volume_reading is not None else None
+        ),
+        reading_date=last_volume_reading,
         weekly=weekly,
         previous_week=previous_week,
         monthly=totals.get(today.month),

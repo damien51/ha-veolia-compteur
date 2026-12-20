@@ -27,7 +27,7 @@
     "step": {
       "init": {
         "title": "Synchronization and water price",
-        "description": "The alert turns on when the last daily reading is older than the limit. Changing the interval triggers a refresh. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last published reading, inclusive.",
+        "description": "The alert turns on when the last daily reading is older than the limit. Changing the interval triggers a refresh. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last consumption day, inclusive.",
         "data": {
           "interval_hours": "Refresh interval",
           "delay_limit": "Alert after this many days",
@@ -54,7 +54,7 @@
       "index": {"name": "Meter index"},
       "water_price": {"name": "Water price"},
       "daily": {"name": "Last published daily consumption"},
-      "reading_date": {"name": "Last daily consumption date"},
+      "reading_date": {"name": "Last daily reading date"},
       "reading_delay": {"name": "Daily reading delay"},
       "weekly": {"name": "Weekly consumption"},
       "previous_week": {"name": "Previous week consumption"},

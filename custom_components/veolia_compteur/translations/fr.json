@@ -27,7 +27,7 @@
     "step": {
       "init": {
         "title": "Synchronisation et tarif de l’eau",
-        "description": "L’alerte s’active si le retard du dernier relevé dépasse le seuil. Changer la fréquence déclenche une actualisation. Les tarifs sont facultatifs : indique le prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’au dernier relevé inclus.",
+        "description": "L’alerte s’active si le retard du dernier relevé dépasse le seuil. Changer la fréquence déclenche une actualisation. Les tarifs sont facultatifs : indique le prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’à la dernière journée de consommation incluse.",
         "data": {
           "interval_hours": "Intervalle de synchronisation",
           "delay_limit": "Alerte au-delà de ce nombre de jours",
@@ -54,7 +54,7 @@
       "index": {"name": "Index du compteur"},
       "water_price": {"name": "Prix de l’eau"},
       "daily": {"name": "Dernière consommation journalière publiée"},
-      "reading_date": {"name": "Date de la dernière consommation journalière"},
+      "reading_date": {"name": "Date du dernier relevé journalier"},
       "reading_delay": {"name": "Retard de télérelève"},
       "weekly": {"name": "Consommation hebdomadaire"},
       "previous_week": {"name": "Consommation semaine précédente"},

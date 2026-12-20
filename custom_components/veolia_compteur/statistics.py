@@ -26,6 +26,37 @@ def statistic_id(subscription: str) -> str:
     return f"{DOMAIN}:eau_{slugify(subscription)}"
 
 
+def cost_statistic_id(subscription: str) -> str:
+    """Name the cost statistic matching the subscription's volume source."""
+    return f"{DOMAIN}:cout_{slugify(subscription)}"
+
+
+def _volume_metadata(subscription: str) -> StatisticMetaData:
+    """Describe the daily volume statistic for one subscription."""
+    return StatisticMetaData(
+        has_sum=True,
+        mean_type=StatisticMeanType.NONE,
+        name=f"{NAME} {subscription} — Consommation d’eau",
+        source=DOMAIN,
+        statistic_id=statistic_id(subscription),
+        unit_class=VolumeConverter.UNIT_CLASS,
+        unit_of_measurement=UnitOfVolume.LITERS,
+    )
+
+
+def _cost_metadata(subscription: str) -> StatisticMetaData:
+    """Describe the daily cost statistic for one subscription."""
+    return StatisticMetaData(
+        has_sum=True,
+        mean_type=StatisticMeanType.NONE,
+        name=f"{NAME} {subscription} — Coût de l’eau",
+        source=DOMAIN,
+        statistic_id=cost_statistic_id(subscription),
+        unit_class=None,
+        unit_of_measurement="EUR",
+    )
+
+
 async def async_previous(
     hass: HomeAssistant, source: str
 ) -> dict[date, tuple[float, float]]:
@@ -53,16 +84,7 @@ def async_store(
     updates = statistics_updates(previous, volumes)
     if not updates:
         return
-    metadata = StatisticMetaData(
-        has_sum=True,
-        mean_type=StatisticMeanType.NONE,
-        name=f"{NAME} {subscription} — Consommation d’eau",
-        source=DOMAIN,
-        statistic_id=statistic_id(subscription),
-        unit_class=VolumeConverter.UNIT_CLASS,
-        unit_of_measurement=UnitOfVolume.LITERS,
-    )
-    _submit(hass, metadata, updates)
+    _submit(hass, _volume_metadata(subscription), updates)
 
 
 async def async_store_costs(
@@ -74,21 +96,12 @@ async def async_store_costs(
     annual_fee: float,
 ) -> None:
     """Use daily readings, including unchanged ones on the initial cost import."""
-    source = f"{DOMAIN}:cout_{slugify(subscription)}"
+    source = cost_statistic_id(subscription)
     previous = await async_previous(hass, source)
     updates = cost_updates(previous, volumes, start, price, annual_fee)
     if not updates:
         return
-    metadata = StatisticMetaData(
-        has_sum=True,
-        mean_type=StatisticMeanType.NONE,
-        name=f"{NAME} {subscription} — Coût de l’eau",
-        source=DOMAIN,
-        statistic_id=source,
-        unit_class=None,
-        unit_of_measurement="EUR",
-    )
-    _submit(hass, metadata, updates)
+    _submit(hass, _cost_metadata(subscription), updates)
 
 
 @callback

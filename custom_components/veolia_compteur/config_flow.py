@@ -55,7 +55,7 @@ SCHEMA = probatio.Schema(
 class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Bind the entry to the subscription, not to an e-mail address."""
 
-    VERSION = 1
+    VERSION = 2
 
     @staticmethod
     @callback

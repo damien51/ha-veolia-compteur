@@ -4,7 +4,7 @@
 
 [![Ajouter Veolia Compteur au Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur&category=integration)
 
-Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les relevés sont enregistrés **à la date de consommation**, même si Veolia les publie plusieurs jours plus tard.
+Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les relevés sont enregistrés **à la date de consommation**, même si Veolia les publie plusieurs jours plus tard : une ligne Veolia datée du jour J correspond à la consommation de la veille (J-1).
 
 Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais.
 
@@ -38,7 +38,7 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 
 | Groupe | Informations |
 | --- | --- |
-| Compteur | Index (m³), dernier volume journalier publié (L), date de ce volume, retard en jours |
+| Compteur | Index (m³), dernier volume journalier publié (L), date du relevé, retard en jours |
 | Consommation | Semaine du dernier relevé, semaine précédente, mois et année en cours (m³) |
 | Comparaisons | Évolutions hebdomadaire et mensuelle (%) |
 | Moyennes | Moyennes journalières sur 7 et 30 jours (L/j) |
@@ -51,7 +51,7 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 
 Dans **Veolia Compteur → Configurer**, choisissez un intervalle de **1, 3, 6, 12 ou 24 heures** (6 h par défaut). Le changement d’intervalle lance une synchronisation. Le bouton **Actualiser les relevés** permet de consulter le portail à la demande. Les deux dates de synchronisation figurent dans les diagnostics du compteur. La prochaine heure est indicative et suppose que l’interrogation automatique reste activée.
 
-Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
+Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`. Le volume daté du jour J correspond à la consommation de la veille (J-1) : c’est cette date de consommation qui est enregistrée dans les statistiques, la semaine et les coûts.
 
 Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.
 
@@ -59,7 +59,7 @@ La semaine commence le lundi. Tant que le premier relevé de la semaine suivante
 
 ## Tableau de bord Énergie
 
-Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. La statistique externe conserve les volumes en litres, à minuit heure locale pour chaque jour de consommation.
+Le premier import couvre jusqu’à 12 mois de relevés quotidiens. Les synchronisations suivantes relisent les 35 derniers jours pour intégrer les corrections. La statistique externe conserve les volumes en litres, à minuit heure locale pour chaque jour de consommation : la ligne Veolia datée du jour J est enregistrée au jour J-1.
 
 Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**, modifiez la source existante du compteur ou ajoutez-en une s’il n’y en a pas encore.
 
@@ -67,7 +67,7 @@ Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**,
 2. **Débit d’eau** : laissez ce champ vide. Le portail fournit des volumes journaliers.
 3. **Suivi des coûts** : après avoir renseigné les tarifs ci-dessous, choisissez l’option de suivi des coûts totaux et sélectionnez **Veolia Compteur … — Coût de l’eau** (`veolia_compteur:cout_<abonnement>`). Le capteur **Prix de l’eau** affiche le tarif unitaire ; le coût total inclut déjà la part fixe.
 
-L’historique en euros est estimé à partir des relevés journaliers. L’abonnement est compté une seule fois par jour du contrat dans la période importée, jusqu’au dernier relevé inclus. Si une journée manque entre deux relevés, seule la part fixe est comptée pour cette journée en attendant le volume. Une correction reçue de Veolia met à jour le coût du jour et les cumuls suivants.
+L’historique en euros est estimé à partir des relevés journaliers. L’abonnement est compté une seule fois par jour du contrat dans la période importée, jusqu’à la dernière journée de consommation incluse. Si une journée manque entre deux relevés, seule la part fixe est comptée pour cette journée en attendant le volume. Une correction reçue de Veolia met à jour le coût du jour et les cumuls suivants.
 
 ## Renseigner les tarifs
 
