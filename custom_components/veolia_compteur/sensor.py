@@ -299,11 +299,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self.entity_description.key in ADVANCED_UNITS:
             return self.coordinator.data.advanced.get(self._source_key, (None, None))[0]
         if self._source_key.startswith("forecast_"):
-            options = self.coordinator.entry.options
-            return self.coordinator.data.forecasts(
-                options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0),
-                self.coordinator.forecast_history,
-            ).get(self.entity_description.key)
+            return self.coordinator.forecasts.get(self.entity_description.key)
         if self._source_key in AUDIT_UNITS:
             return self.coordinator.data.audit[self._source_key]
         if self._source_key == "water_price":
@@ -342,7 +338,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
                 schedule = self.coordinator.finance_summary.get("schedule")
                 if schedule is not None:
                     return {"schedule": schedule}
-            if self._source_key in ("billed_price_year", "billed_price_previous_year", "billed_price_change"):
+            if self._source_key in (
+                "billed_price_year", "billed_price_previous_year", "billed_price_change",
+                "invoiced_year", "billed_year",
+            ):
                 return self.coordinator.finance_summary.get(f"{self._source_key}_attributes")
             return None
         if self._source_key in ("last_sync", "next_sync", "water_price"):

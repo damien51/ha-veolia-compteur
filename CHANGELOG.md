@@ -1,4 +1,7 @@
-# En développement — Relevés et confidentialité
+# En développement
+
+- Calcul partagé des prévisions et des alertes par compteur, renouvelé après synchronisation ou changement des options. Les prévisions tiennent aussi compte du changement de jour.
+- Références comparables pour les montants et volumes facturés. Une estimation globale du prix moyen ne produit plus de pourcentage d’évolution.
 
 - Un cumul annuel incomplet ne fournit plus de volume, de coût ou de prévision. Le capteur annuel précise les mois manquants.
 - Au changement de mois, les capteurs de cumul attendent les nouvelles données sans requête supplémentaire à Veolia.

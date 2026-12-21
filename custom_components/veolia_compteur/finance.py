@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from itertools import pairwise
 import re
 
 from .models import _daily_fee, tariff_on
@@ -265,12 +266,55 @@ def _comparison_quality(current, previous):
     return quality
 
 
-def _calendar_totals(today, periods, bills, results):
+def _comparable_totals(today, rows):
+    """Match all current cycles to the same cycles at the start of last year."""
+    unavailable = {"reliability": "unavailable", "reason": "different_periods"}
+    current, previous = rows
+    if not current or len(previous) < len(current):
+        return unavailable
+    for group in rows:
+        if any(not start or not end or start >= end or end > today or value < 0
+               for start, end, value, _ in group):
+            return unavailable
+        group.sort(key=lambda row: row[1])
+        if any(a[1] > b[0] for a, b in pairwise(group)):
+            return unavailable
+    reference = previous[:len(current)]
+    if previous[-1][1] > current[0][0]:
+        return unavailable
+    quality = _comparison_quality(
+        [(start, end) for start, end, _, _ in current],
+        [(start, end) for start, end, _, _ in reference],
+    )
+    baseline = sum(row[2] for row in reference)
+    if quality == "unavailable" or not baseline:
+        return unavailable
+    if any(row[3] for row in current + reference):
+        quality = "estimated"
+    return {
+        "reliability": quality, "periods": len(current), "reference_year": today.year - 1,
+        "reference_total": float(baseline),
+    }
+
+
+def _calendar_totals(today, periods, bills, results, matches):
     """Keep the original calendar totals; derive indicative ratios separately."""
     averages = {}
+    by_bill = {matches[p.end][0]: p for p in periods if p.end in matches}
+    invoice_cycles, volume_cycles = [], []
     for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
         documents = [bill for bill in bills if bill.issued.year == year]
         readings = [period for period in periods if period.end.year == year]
+        cycles = []
+        for bill in documents:
+            period = by_bill.get(bill)
+            start = bill.start or (period.start if period else None)
+            end = bill.end or (period.end if period else None)
+            if bill.issued > today or (end and bill.issued < end):
+                start = None
+            cycles.append((start, end, bill.amount, not (bill.start and bill.end)))
+        invoice_cycles.append(cycles)
+        volume_cycles.append([(p.start, p.end, p.volume, False) for p in readings])
         if documents:
             results[f"invoiced_{suffix}"] = sum(bill.amount for bill in documents)
         if readings:
@@ -283,6 +327,8 @@ def _calendar_totals(today, periods, bills, results):
         if any(p.volume <= 0 or p.end > today for p in readings):
             continue
         averages[year] = results[f"invoiced_{suffix}"] / results[f"billed_{suffix}"]
+    results["invoiced_year_attributes"] = _comparable_totals(today, invoice_cycles)
+    results["billed_year_attributes"] = _comparable_totals(today, volume_cycles)
     return averages
 
 
@@ -315,7 +361,7 @@ def _annual_prices(today, periods, bills):
         previous_end = period.end
 
     results = {}
-    calendar = _calendar_totals(today, periods, bills, results)
+    calendar = _calendar_totals(today, periods, bills, results, matches)
     comparable = []
     global_estimate = False
     for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
@@ -355,26 +401,22 @@ def _annual_prices(today, periods, bills):
         }
         return results
     if global_estimate:
-        # Use the same calendar convention on BOTH sides. Otherwise a January
-        # invoice matched to December could count in both sides of the comparison.
-        if len(calendar) != 2:
-            results["billed_price_change_attributes"] = {
-                "reliability": "unavailable", "reason": "missing_totals",
-            }
-            return results
-        current_price, previous_price = calendar[today.year], calendar[today.year - 1]
-        quality = "global_estimate"
-    else:
-        current, previous = comparable
-        quality = _comparison_quality(current[0], previous[0])
-        if quality == "unavailable":
-            results["billed_price_change_attributes"] = {
-                "reliability": quality, "reason": "different_periods",
-            }
-            return results
-        current_price, previous_price = current[1], previous[1]
-        if current[2] or previous[2]:
-            quality = "estimated"
+        # Calendar ratios do not establish that the same cycles were billed.
+        results["billed_price_change_attributes"] = {
+            "reliability": "unavailable",
+            "reason": "different_periods" if len(calendar) == 2 else "missing_totals",
+        }
+        return results
+    current, previous = comparable
+    quality = _comparison_quality(current[0], previous[0])
+    if quality == "unavailable":
+        results["billed_price_change_attributes"] = {
+            "reliability": quality, "reason": "different_periods",
+        }
+        return results
+    current_price, previous_price = current[1], previous[1]
+    if current[2] or previous[2]:
+        quality = "estimated"
     results["billed_price_change_attributes"] = {"reliability": quality}
     with localcontext() as ctx:
         ctx.prec = 50

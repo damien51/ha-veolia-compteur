@@ -221,6 +221,39 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.transport = self.enterContext(patch.object(coordinator, "_session"))
 
+    async def test_shared_previews_reset_on_local_date_options_and_refresh(self):
+        self.entry.options = {"price_per_m3": 3}
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        now = datetime(2026, 6, 15, 20, tzinfo=UTC)
+        coordinator.dt_util.now.return_value = now
+        meter.data = SimpleNamespace(
+            billing_month=date(2026, 6, 1), daily_volumes={}, reading_date=now.date(),
+            forecasts=MagicMock(return_value={"forecast_month": 12}),
+        )
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        projections = [e for e in entities if e.entity_description.key.startswith("forecast_")]
+        self.assertEqual(len(projections), 8)
+        for entity in projections:
+            _ = entity.native_value
+        meter.data.forecasts.assert_called_once_with(3, 0, None)
+        self.assertIs(meter.alerts, meter.alerts)
+        first = meter.alerts
+        coordinator.dt_util.now.return_value = now + timedelta(days=1)
+        self.assertEqual(meter.forecasts["forecast_month"], 12)
+        self.assertEqual(meter.data.forecasts.call_count, 2)
+        self.entry.options = {"price_per_m3": 5, "away_limit": 40}
+        meter.invalidate_calculations()
+        self.assertIsNot(first, meter.alerts)
+        self.assertEqual(meter.alerts["away_usage"][1]["seuil_l"], 40)
+        _ = meter.forecasts
+        meter.data.forecasts.assert_called_with(5, 0, None)
+        self.assertEqual(meter.data.forecasts.call_count, 3)
+        meter._fetch_meter = AsyncMock(return_value=meter.data)
+        await meter.async_refresh()
+        _ = meter.forecasts
+        self.assertEqual(meter.data.forecasts.call_count, 4)
+
     async def test_auto_price_is_per_meter_and_opt_in_only(self):
         opts = flow.VeoliaOptionsFlow()
         opts.config_entry = self.entry
@@ -307,7 +340,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIs(meter.forecast_history, history)
         self.entry.options = {**opts, "auto_forecast_price": True}
-        meter.invalidate_finance_summary()
+        meter.invalidate_calculations()
         self.assertFalse(meter.manual_rates_changed())
         self.assertEqual(meter.finance_summary["forecast_price_source"], "estimated_bill")
         # 10 days at 2 (including 2 unpublished days), 10 at 4, 8 at 6, plus 36 fixed.
@@ -335,6 +368,8 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             "reliability": "unavailable", "reason": "no_data",
         })
         self.assertEqual(by_key["billed_price_change"].extra_state_attributes["reason"], "missing_average")
+        for key in ("invoiced_year", "billed_year"):
+            self.assertEqual(by_key[key].extra_state_attributes["reliability"], "unavailable")
         self.assertEqual(by_key["forecast_price_source"].native_value, "estimated_bill")
         self.assertNotIn("estimated_variable_price", json.dumps(
             await diagnostics.async_get_config_entry_diagnostics(self.hass, self.entry)

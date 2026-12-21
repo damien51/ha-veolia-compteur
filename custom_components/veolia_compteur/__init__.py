@@ -41,7 +41,7 @@ async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> Non
         # Add/remove the financial platforms' entities only for this meter.
         await hass.config_entries.async_reload(entry.entry_id)
         return
-    coordinator.invalidate_finance_summary()
+    coordinator.invalidate_calculations()
     coordinator.reschedule()
     if coordinator.manual_rates_changed():
         await coordinator.async_update_costs(coordinator.data.contract_start)

@@ -12,7 +12,6 @@ from homeassistant.util import dt as dt_util
 from . import VeoliaEntry
 from .const import CONF_DELAY_LIMIT, DEFAULT_DELAY_LIMIT
 from .coordinator import VeoliaCoordinator
-from .models import usage_alerts
 
 PARALLEL_UPDATES = 0
 
@@ -69,10 +68,7 @@ class UsageAlert(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
         self._attr_device_info = self.coordinator.device_info
 
     def _result(self):
-        data = self.coordinator.data
-        return usage_alerts(data.daily_volumes, data.reading_date, self.coordinator.entry.options)[
-            self._attr_translation_key
-        ]
+        return self.coordinator.alerts[self._attr_translation_key]
 
     @property
     def is_on(self):

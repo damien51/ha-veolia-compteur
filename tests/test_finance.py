@@ -142,13 +142,56 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(partial["billed_price_year_attributes"], {
             "reliability": "global_estimate", "reason": "unmatched", "periods": 2, "invoices": 1,
         })
-        self.assertEqual(partial["billed_price_change_attributes"]["reliability"], "global_estimate")
+        self.assertNotIn("billed_price_change", partial)
+        self.assertEqual(partial["billed_price_change_attributes"]["reason"], "different_periods")
         for rows in (bills + [bill("2025-03-05", -1)], bills + [
                 dict(bills[-1], montant_facture_ttc=10)]):
             result = summary(rows, periods)
             self.assertNotIn("billed_price_year", result)
             self.assertNotIn("billed_price_change", result)
             self.assertEqual(result["billed_price_previous_year"], 4)
+
+    def test_half_year_uses_matching_reference_with_annual_totals_unchanged(self):
+        periods, invoices = [], []
+        for start, end, amount, volume in [
+            ("2024-01-01", "2024-07-01", 100, 40),
+            ("2024-07-01", "2024-12-31", 150, 50),
+            ("2025-01-01", "2025-07-01", 120, 35),
+        ]:
+            bounds = {"date_facturation_precedente": start, "date_facturation": end}
+            periods.append({**bounds, "volume_facture_eau": {"m3": volume}})
+            invoices.append(bill(end, amount, **bounds))
+        data = finance.Finances(finance.invoices(invoices), finance.periods(periods))
+        result = data.summary(date(2025, 7, 5), {})
+        self.assertEqual(result["invoiced_previous_year"], 250)
+        self.assertEqual(result["billed_previous_year"], 90)
+        for key, reference in [("invoiced", 100), ("billed", 40)]:
+            self.assertEqual(result[f"{key}_year_attributes"], {
+                "reference_year": 2024, "reference_total": reference, "periods": 1, "reliability": "confirmed",
+            })
+        self.assertNotIn("billed_price_change", result)
+
+    def test_reference_requires_unambiguous_cycles_and_positive_baseline(self):
+        today = date(2025, 7, 14)
+        for start, end, value, quality in [
+            ("2025-01-03", "2025-07-04", 10, "estimated"),
+            ("2025-01-01", "2025-07-01", 0, "confirmed"),
+            ("2025-01-01", "2025-07-01", -1, "unavailable"),
+            ("2025-01-01", "2025-07-13", 10, "unavailable"),
+            (None, "2025-07-01", 10, "unavailable"),
+        ]:
+            invoices = finance.invoices([
+                bill("2024-07-01", 10, date_facturation_precedente="2024-01-01", date_facturation="2024-07-01"),
+                bill(end, value, date_facturation_precedente=start, date_facturation=end),
+            ])
+            result = finance.Finances(invoices).summary(today, {})
+            self.assertEqual(result["invoiced_year_attributes"]["reliability"], quality)
+        for previous in (0, -5):
+            data = finance.Finances(finance.invoices([
+                bill(f"{year}-07-01", amount, date_facturation_precedente=f"{year}-01-01",
+                     date_facturation=f"{year}-07-01") for year, amount in [(2024, previous), (2025, 15)]
+            ]))
+            self.assertNotIn("reference_total", data.summary(today, {})["invoiced_year_attributes"])
 
     def test_calendar_fallback_only_for_unmatched_year_and_not_for_forecasts(self):
         periods = finance.periods([
@@ -170,12 +213,12 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(result["billed_price_previous_year_attributes"]["reliability"], "global_estimate")
         self.assertEqual(result["billed_price_year"], 5)
         self.assertEqual(result["billed_price_year_attributes"]["reliability"], "estimated")
-        self.assertEqual(result["billed_price_change"], 25)
-        self.assertEqual(result["billed_price_change_attributes"], {"reliability": "global_estimate"})
+        self.assertNotIn("billed_price_change", result)
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "different_periods")
         self.assertEqual(result["estimated_variable_price"], 6)
         self.assertEqual(result["forecast_price_source"], "estimated_bill")
 
-    def test_global_change_uses_same_calendar_basis_across_new_year(self):
+    def test_unmatched_totals_do_not_generate_cross_year_change(self):
         periods = finance.periods([
             {"date_facturation_precedente": "2024-01-01", "date_facturation": "2024-06-01",
              "volume_facture_eau": {"m3": 2}},
@@ -188,9 +231,10 @@ class FinanceTests(unittest.TestCase):
         result = finance.Finances(finance.invoices(docs), periods).summary(date(2025, 7, 1), {})
         self.assertEqual(result["billed_price_previous_year"], Decimal("4.4"))
         self.assertEqual(result["billed_price_year"], 5)
-        # Comparison: (12 + 18) / 6 vs 10 / 5. January's 12 is counted only once.
-        self.assertEqual(result["billed_price_change"], 150)
-        self.assertEqual(result["billed_price_change_attributes"]["reliability"], "global_estimate")
+        self.assertEqual(result["invoiced_year"], 30)
+        self.assertEqual(result["invoiced_previous_year"], 10)
+        self.assertNotIn("billed_price_change", result)
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "different_periods")
         result = finance.Finances(finance.invoices(docs[1:]), periods[1:]).summary(date(2025, 7, 1), {})
         self.assertEqual(result["billed_price_previous_year"], 4)
         self.assertNotIn("billed_price_change", result)
@@ -212,7 +256,7 @@ class FinanceTests(unittest.TestCase):
             self.assertNotIn("billed_price_year", result)
             self.assertEqual(result["billed_price_year_attributes"]["reliability"], "unavailable")
 
-    def test_both_aggregate_estimates_use_unrounded_numbers(self):
+    def test_aggregate_estimates_without_period_starts_have_no_change(self):
         data = finance.Finances(
             finance.invoices([bill("2024-04-30", 1), bill("2025-04-30", 1)]),
             finance.periods([
@@ -223,7 +267,8 @@ class FinanceTests(unittest.TestCase):
         result = data.summary(date(2025, 5, 1), {}, 2, 0, automatic=True)
         self.assertEqual(result["billed_price_year"], Decimal("0.1667"))
         self.assertEqual(result["billed_price_previous_year"], Decimal("0.3333"))
-        self.assertEqual(result["billed_price_change"], -50)
+        self.assertNotIn("billed_price_change", result)
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "different_periods")
         self.assertEqual(result["forecast_price_source"], "no_match")
         self.assertNotIn("estimated_variable_price", result)
 

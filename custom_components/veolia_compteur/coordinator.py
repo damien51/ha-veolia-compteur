@@ -36,7 +36,7 @@ from .const import (
     DOMAIN,
     HISTORY_MONTHS,
 )
-from .models import MeterData, month_start, parse_readings, restore_dates, tariff_on
+from .models import MeterData, month_start, parse_readings, restore_dates, tariff_on, usage_alerts
 from .polling import MANUAL_COOLDOWN, Backoff, interval_hours, next_delay, retry_delay
 from .portals import PORTALS
 from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
@@ -148,6 +148,9 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._finances = finance.Finances()
         self._finance_day: date | None = None
         self._finance_summary: dict = {}
+        self._forecast_day: date | None = None
+        self._forecasts: dict[str, float] = {}
+        self._alerts: dict | None = None
         self.last_failure = None
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, str(entry.unique_id))},
@@ -192,10 +195,33 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         finally:
             self._manual = False
 
-    def invalidate_finance_summary(self) -> None:
+    def invalidate_calculations(self) -> None:
         """Recompute on the next state read after a sync or a tariff edit."""
         self._finance_day = None
         self._finance_summary = {}
+        self._forecast_day = None
+        self._forecasts = {}
+        self._alerts = None
+
+    @property
+    def forecasts(self) -> dict[str, float]:
+        """Compute all projections once per reading, option change or local date."""
+        today = dt_util.now().date()
+        if self._forecast_day != today:
+            options = self.entry.options
+            self._forecasts = self.data.forecasts(
+                options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0),
+                self.forecast_history,
+            )
+            self._forecast_day = today
+        return self._forecasts
+
+    @property
+    def alerts(self) -> dict:
+        """All alert states and attributes share the same reading and settings."""
+        if self._alerts is None:
+            self._alerts = usage_alerts(self.data.daily_volumes, self.data.reading_date, self.entry.options)
+        return self._alerts
 
     def _rate_settings(self):
         options = self.entry.options
@@ -324,7 +350,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                 # A rate limit on an earlier endpoint may have skipped this day's plan.
                 self._finances = finance.Finances()
             # Even when the plan is cached, new daily readings affect comparisons.
-            self.invalidate_finance_summary()
+            self.invalidate_calculations()
         except ConfigEntryAuthFailed:
             self._blocked = True
             self._auth_report = self.auth_report()
