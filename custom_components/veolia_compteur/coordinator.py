@@ -246,10 +246,12 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
     async def _fetch_finances(self) -> None:
         """Independent optional reads. Never retain a raw document or a stale plan."""
         snapshot = finance.Finances()
+        complete = True
         for resource, parse in (
             ("invoices", finance.invoices), ("periods", finance.periods), ("plan", finance.plan),
         ):
             if self.entry.options.get(CONF_FINANCES) is not True or self._backoff.retry_at > monotonic():
+                complete = False
                 break
             try:
                 async with asyncio.timeout(8):
@@ -257,13 +259,18 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             except (VerificationRequired, InvalidCredentials) as exc:
                 raise ConfigEntryAuthFailed(str(exc)) from None
             except ApiError as exc:
+                complete = False
                 if exc.retry_after is not None:
                     self._backoff.defer(self.hass, self.entry.entry_id, exc.retry_after)
                     break
-            except (TimeoutError, ValueError):
+            except TimeoutError:
+                complete = False
+                continue
+            except ValueError:
                 continue
         self._finances = snapshot
-        self._finance_fetch_day = dt_util.now().date()
+        if complete:
+            self._finance_fetch_day = dt_util.now().date()
 
     @property
     def next_sync(self) -> datetime | None:
