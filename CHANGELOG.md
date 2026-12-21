@@ -1,3 +1,17 @@
+# Veolia Compteur v1.17.0 — Vérification, synchronisation et prix annuels
+
+- Saisie du code de vérification dans Home Assistant à l’ajout ou à la réauthentification. Suspension des connexions automatiques lorsqu’une intervention est nécessaire.
+- Réutilisation de la session entre la vérification, le choix du compteur et le premier chargement. Renouvellement en mémoire avec prise en charge de la rotation des jetons.
+- Nouveaux abonnements : synchronisation quotidienne répartie entre 8 h et midi, heure locale. Conservation des choix existants. Changer la fréquence ne déclenche plus de requête immédiate.
+- Corrections récentes et finances facultatives une fois par jour en automatique ; comparatif de l’année précédente tous les sept jours et au changement d’année. Temporisation du bouton et espacement progressif des nouvelles tentatives.
+- Diagnostics d’authentification limités au type de vérification et à des indicateurs, sans code, identifiant ni jeton.
+- Sept capteurs financiers supplémentaires : prix TTC estimés avec et sans abonnement, fiabilité, deux moyennes annuelles pondérées, évolution annuelle et origine du tarif prévisionnel.
+- Les moyennes annuelles privilégient les rapprochements uniques des périodes et admettent une facture émise jusqu’à sept jours après la clôture. En cas de correspondance manquante, un calcul de secours utilise les totaux annuels et se signale comme **Estimation globale**. Les trois capteurs précisent leur fiabilité ou le motif d’indisponibilité.
+- L’évolution annuelle compare des périodes calendaires comparables à sept jours près, ou les totaux calendaires des deux années pour une estimation globale. Les prévisions n’utilisent jamais ces estimations de secours.
+- Tarif automatique facultatif par abonnement, désactivé par défaut. Seules les prévisions à partir de demain sont concernées. Les tarifs datés restent prioritaires et les statistiques de coûts ne sont pas recalculées à l’activation.
+
+**Tests :** les parcours d’authentification et les calculs utilisent des réponses simulées. La réception d’un code par e-mail pour un défi déclaré SMS, la durée des sessions et la fréquence des nouvelles vérifications restent à confirmer selon le portail.
+
 # Veolia Compteur v1.16.0 — Portails régionaux
 
 - Choix parmi 14 portails, avec recherche facultative par nom de commune ou code postal avant la connexion.

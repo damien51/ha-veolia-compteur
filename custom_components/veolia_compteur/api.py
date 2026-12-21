@@ -49,6 +49,68 @@ class ApiError(Exception):
         self.retry_after = retry_after
 
 
+class VerificationRequired(ApiError):
+    """Interactive sign-in is required. Never attach provider data to errors."""
+
+
+class CodeRejected(ApiError):
+    """A user can correct a mistyped code in the same flow."""
+
+
+class CodeExpired(ApiError):
+    """The challenge must be restarted explicitly."""
+
+
+class _RefreshRefused(Exception):
+    """Only an explicit rejection permits falling back to the password."""
+
+
+_CODE_FIELDS = {
+    "SMS_MFA": "SMS_MFA_CODE",
+    "SMS_OTP": "SMS_OTP_CODE",
+    "EMAIL_OTP": "EMAIL_OTP_CODE",
+    "EMAIL_MFA": "EMAIL_MFA_CODE",
+    "SOFTWARE_TOKEN_MFA": "SOFTWARE_TOKEN_MFA_CODE",
+}
+
+
+@dataclass(slots=True, repr=False)
+class _Challenge:
+    kind: str
+    username: str
+    session: str
+    expires: float
+    attempts: int = 0
+
+
+@dataclass(slots=True, repr=False)
+class AuthState:
+    """One owner at a time: config flow, short handoff, or coordinator."""
+
+    access: str = ""
+    expires: float = 0.0
+    timer: asyncio.TimerHandle | None = None
+    refresh: str = ""
+    pending: _Challenge | None = None
+    challenge_type: str | None = None
+    verified: bool = False
+    challenged_again: bool = False
+    refreshed: bool = False
+    device_offered: bool = False
+
+    def invalidate_access(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+        self.access = ""
+        self.expires = 0.0
+
+    def clear(self) -> None:
+        self.invalidate_access()
+        self.refresh = ""
+        self.pending = None
+
+
 class _ExpiredSession(Exception):
     """A protected GET returned 401."""
 
@@ -82,14 +144,18 @@ async def _read_json(response: ClientResponse, *, limit: int = 2_097_152) -> Any
         raise ApiError("Réponse Veolia illisible") from None
 
 
-async def _check_error(response: ClientResponse, *, login: bool) -> None:
+async def _check_error(
+    response: ClientResponse, *, login: bool, operation: str = "InitiateAuth"
+) -> None:
     """Never include the URL, request, provider message or response body in errors."""
     status = response.status
     if status == 200:
         return
-    if status == 401 and not login:
-        raise _ExpiredSession
     delay = _retry_after(response.headers.get("Retry-After"))
+    if status == 401 and not login:
+        if delay is not None:
+            raise ApiError("Nouvelle connexion Veolia différée", delay)
+        raise _ExpiredSession
     if status == 429:
         raise ApiError("Limite de requêtes Veolia atteinte", delay or 300)
     if login and status in (400, 401, 403):
@@ -102,6 +168,20 @@ async def _check_error(response: ClientResponse, *, login: bool) -> None:
                 code == "NotAuthorizedException" and "attempts exceeded" in message
             ):
                 raise ApiError("Limite de connexions Veolia atteinte", delay or 300)
+            if delay is not None:
+                raise ApiError("Nouvelle connexion Veolia différée", delay)
+            if operation == "RespondToAuthChallenge":
+                if code == "CodeMismatchException":
+                    raise CodeRejected("Code incorrect")
+                if code in {"ExpiredCodeException", "NotAuthorizedException"}:
+                    raise CodeExpired("Vérification expirée")
+            if operation == "GetTokensFromRefreshToken":
+                if code == "RefreshTokenReuseException":
+                    raise InvalidCredentials("Session Veolia révoquée")
+                if code in {
+                    "NotAuthorizedException", "OperationNotEnabledException", "InvalidParameterException",
+                }:
+                    raise _RefreshRefused
             if code == "UserNotFoundException" or (
                 code == "NotAuthorizedException" and message == "incorrect username or password"
             ):
@@ -127,18 +207,17 @@ async def search_communes(session: ClientSession, query: str) -> dict[str, str]:
 
 
 class SubscriptionClient:
-    """Keep the short-lived access token private to this entry."""
+    """One portal, account and subscription. No cookies or persistent tokens."""
 
     def __init__(
-        self, username: str, password: str, *, session: ClientSession, portal: str = DEFAULT_PORTAL
+        self, username: str, password: str, *, session: ClientSession, portal: str = DEFAULT_PORTAL,
+        auth: AuthState | None = None,
     ) -> None:
         self._portal = PORTALS[portal]
         self._username = username
         self._password = password
         self.session = session
-        self._access = ""
-        self._expires = 0.0
-        self._expiry_timer: asyncio.TimerHandle | None = None
+        self.auth = auth or AuthState()
         self._reconnected = False
         self._selected: str | None = None
         self._contract: Contract | None = None
@@ -149,43 +228,77 @@ class SubscriptionClient:
             raise ApiError("Abonnement Veolia non vérifié")
         return self._contract
 
-    def _invalidate(self) -> None:
-        if self._expiry_timer is not None:
-            self._expiry_timer.cancel()
-            self._expiry_timer = None
-        self._access = ""
-        self._expires = 0.0
+    def take_auth(self) -> AuthState:
+        """Move, never share, a session across a Home Assistant lifecycle boundary."""
+        auth, self.auth = self.auth, AuthState()
+        return auth
 
     def clear_credentials(self) -> None:
         """Release credential references on unload or after a config flow."""
-        self._invalidate()
+        self.auth.clear()
         self._username = self._password = ""
 
-    async def _authenticate(self) -> None:
-        self._invalidate()
-        if not self._username or not self._password or "@" not in self._username:
-            raise InvalidCredentials("Identifiants Veolia invalides")
-        started = monotonic()
+    async def _cognito(self, operation: str, payload: dict) -> dict:
         async with self.session.post(
             COGNITO_URL,
-            json={
-                "ClientId": self._portal.client_id,
-                "AuthFlow": "USER_PASSWORD_AUTH",
-                "AuthParameters": {"USERNAME": self._username, "PASSWORD": self._password},
-            },
+            json={**payload, "ClientId": self._portal.client_id},
             allow_redirects=False,
             ssl=True,
             headers={
                 "Content-Type": "application/x-amz-json-1.1",
-                "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
+                "X-Amz-Target": f"AWSCognitoIdentityProviderService.{operation}",
             },
         ) as response:
-            await _check_error(response, login=True)
+            await _check_error(response, login=True, operation=operation)
             body = await _read_json(response, limit=65536)
         if not isinstance(body, dict):
             raise ApiError("Réponse de connexion Veolia invalide")
+        return body
+
+    async def _authenticate(self) -> None:
+        self.auth.invalidate_access()
+        if self.auth.pending:
+            raise VerificationRequired("Vérification Veolia en attente")
+        if not self._username or not self._password or "@" not in self._username:
+            raise InvalidCredentials("Identifiants Veolia invalides")
+        if self.auth.refresh:
+            started = monotonic()
+            try:
+                body = await self._cognito(
+                    "GetTokensFromRefreshToken", {"RefreshToken": self.auth.refresh}
+                )
+            except _RefreshRefused:
+                self.auth.refresh = ""
+            else:
+                self._accept(body, started, renewing=True)
+                self.auth.refreshed = True
+                return
+        started = monotonic()
+        body = await self._cognito("InitiateAuth", {
+            "AuthFlow": "USER_PASSWORD_AUTH",
+            "AuthParameters": {"USERNAME": self._username, "PASSWORD": self._password},
+        })
+        self._accept(body, started)
+
+    def _accept(self, body: dict, started: float, *, renewing: bool = False) -> None:
         if "ChallengeName" in body:
-            raise ApiError("Vérification requise sur le portail Veolia")
+            kind = body["ChallengeName"]
+            session = body.get("Session")
+            params = body.get("ChallengeParameters", {})
+            self.auth.clear()
+            self.auth.challenged_again |= self.auth.verified
+            self.auth.verified = False
+            self.auth.challenge_type = "unsupported"
+            if (
+                isinstance(kind, str) and kind in _CODE_FIELDS and isinstance(params, dict)
+                and isinstance(session, str) and 20 <= len(session) <= 4096
+                and session.isprintable() and "AuthenticationResult" not in body
+            ):
+                user = params.get("USERNAME") or params.get("USER_ID_FOR_SRP") or self._username
+                if isinstance(user, str) and 0 < len(user) <= 256 and user.isprintable():
+                    self.auth.challenge_type = kind
+                    self.auth.pending = _Challenge(kind, user, session, started + 900)
+            raise VerificationRequired("Vérification requise sur le portail Veolia")
         result = body.get("AuthenticationResult")
         if not isinstance(result, dict):
             raise ApiError("Connexion Veolia incomplète")
@@ -199,23 +312,64 @@ class SubscriptionClient:
             or str(result.get("TokenType", "Bearer")).casefold() != "bearer"
         ):
             raise ApiError("Session Veolia invalide")
-        # Do not keep ID/refresh tokens. Renew a little before server expiry.
-        self._expires = started + duration - min(30, duration / 10)
-        remaining = self._expires - monotonic()
+        expires = started + duration - min(30, duration / 10)
+        remaining = expires - monotonic()
         if remaining <= 0:
             raise ApiError("Session Veolia expirée")
-        self._access = access
-        self._expiry_timer = asyncio.get_running_loop().call_later(remaining, self._invalidate)
+        refresh = result.get("RefreshToken")
+        if "RefreshToken" in result and (
+            not isinstance(refresh, str)
+            or not re.fullmatch(r"[a-zA-Z0-9._~+/-]{1,16384}={0,2}", refresh)
+        ):
+            raise ApiError("Renouvellement Veolia invalide")
+        if refresh is not None or not renewing:
+            self.auth.refresh = refresh or ""
+        self.auth.device_offered |= isinstance(result.get("NewDeviceMetadata"), dict)
+        self.auth.access = access
+        self.auth.expires = expires
+        self.auth.timer = asyncio.get_running_loop().call_later(remaining, self.auth.invalidate_access)
+
+    async def respond(self, code: str) -> None:
+        """Consume this session only, with at most three user submissions."""
+        challenge, self.auth.pending = self.auth.pending, None
+        started = monotonic()
+        if not challenge or started >= challenge.expires:
+            raise CodeExpired("Vérification expirée")
+        if not re.fullmatch(r"[0-9]{4,10}", code):
+            self.auth.pending = challenge
+            raise CodeRejected("Format de code invalide")
+        challenge.attempts += 1
+        try:
+            async with asyncio.timeout(20):
+                body = await self._cognito("RespondToAuthChallenge", {
+                    "ChallengeName": challenge.kind,
+                    "Session": challenge.session,
+                    "ChallengeResponses": {
+                        "USERNAME": challenge.username, _CODE_FIELDS[challenge.kind]: code,
+                    },
+                })
+        except CodeRejected:
+            if challenge.attempts >= 3:
+                raise CodeExpired("Vérification interrompue") from None
+            self.auth.pending = challenge
+            raise
+        except (ClientError, TimeoutError, OSError):
+            raise ApiError("Vérification Veolia impossible") from None
+        if "ChallengeName" in body:
+            # Never recursively answer or replay a second challenge.
+            raise VerificationRequired("Vérification supplémentaire non prise en charge")
+        self._accept(body, started)
+        self.auth.verified = True
 
     async def _get_json(
         self, path: str, params: Mapping[str, str] | None = None, *, archive: bool = False,
         optional: bool = False,
     ):
-        if not self._access or monotonic() >= self._expires:
+        if not self.auth.access or monotonic() >= self.auth.expires:
             raise _ExpiredSession
         async with self.session.get(
             f"{self._portal.backend}/{path}", params=params, allow_redirects=False, ssl=True,
-            headers={"Authorization": f"Bearer {self._access}"},
+            headers={"Authorization": f"Bearer {self.auth.access}"},
         ) as response:
             if optional and response.status == 204:
                 return {"prelevements_echeancier": []} if path.endswith("/mensualisation/plan") else []
@@ -251,7 +405,7 @@ class SubscriptionClient:
         return Contract(key, str(meter), str(point), start)
 
     def _allow_reconnect(self) -> None:
-        self._invalidate()
+        self.auth.invalidate_access()
         if self._reconnected:
             raise ApiError("Session Veolia refusée après reconnexion")
         self._reconnected = True
@@ -269,7 +423,7 @@ class SubscriptionClient:
         try:
             async with asyncio.timeout(35):
                 while True:
-                    if not self._access or monotonic() >= self._expires:
+                    if not self.auth.access or monotonic() >= self.auth.expires:
                         await self._authenticate()
                     try:
                         return await self._get_contract()
@@ -321,7 +475,7 @@ class SubscriptionClient:
                 self._contract = None
                 self._allow_reconnect()
                 if await self._verify() != account:
-                    self._invalidate()
+                    self.auth.clear()
                     raise ApiError("Contrat Veolia modifié pendant la synchronisation")
                 self._contract = account
             except (ClientError, TimeoutError, OSError, ValueError):

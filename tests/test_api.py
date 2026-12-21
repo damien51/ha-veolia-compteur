@@ -77,6 +77,9 @@ class Session:
     def get(self, url, **kwargs):
         return self._next("GET", url, kwargs)
 
+    def detach(self):
+        self.detached = True
+
 
 def account(*keys):
     contracts = [{"id_abonnement": key, "numero_compteur": "meter-" + key} for key in keys]
@@ -100,7 +103,143 @@ def client(*responses):
     )
 
 
+def challenge(kind="SMS_MFA", **params):
+    return Response(200, {
+        "ChallengeName": kind, "Session": uuid4().hex, "ChallengeParameters": params,
+    })
+
+
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_challenges_reuse_the_session_and_only_the_expected_response_field(self):
+        for kind in ("EMAIL_OTP", "SMS_MFA", "EMAIL_MFA", "SMS_OTP", "SOFTWARE_TOKEN_MFA"):
+            for params in ({"USERNAME": "alias", "USER_ID_FOR_SRP": "other"},
+                           {"USER_ID_FOR_SRP": "alias"}, {}):
+                with self.subTest(kind=kind, params=params):
+                    prompt = challenge(kind, **params)
+                    meter = client(prompt, *login())
+                    with self.assertRaises(api.VerificationRequired):
+                        await meter.connect("demo")
+                    with self.assertRaises(api.VerificationRequired):
+                        await meter.connect("demo")
+                    self.assertEqual(len(meter.session.calls), 1)
+                    await meter.respond("001234")
+                    await meter.connect("demo")
+                    self.assertTrue(meter.auth.verified)
+                    self.assertIsNone(meter.auth.pending)
+                    self.assertEqual(len(meter.session.calls), 4)
+                    _, _, request = meter.session.calls[1]
+                    self.assertTrue(request["headers"]["X-Amz-Target"].endswith(".RespondToAuthChallenge"))
+                    self.assertEqual(request["json"]["Session"], prompt.body["Session"])
+                    self.assertEqual(request["json"]["ChallengeName"], kind)
+                    self.assertEqual(request["json"]["ChallengeResponses"], {
+                        "USERNAME": "alias" if params else meter._username, kind + "_CODE": "001234",
+                    })
+                    self.assertNotIn(meter._password, repr(request))
+                    with self.assertRaises(api.CodeExpired):
+                        await meter.respond("001234")
+                    meter.clear_credentials()
+
+    async def test_unknown_and_malformed_challenges_fail_closed(self):
+        for bad in (challenge("CUSTOM_CHALLENGE"), challenge("NEW_PASSWORD_REQUIRED"),
+                    challenge(["SMS_MFA"]), Response(200, {"ChallengeName": "SMS_MFA"}),
+                    Response(200, {**challenge().body, **login()[0].body})):
+            meter = client(bad)
+            with self.assertRaises(api.VerificationRequired):
+                await meter.connect("demo")
+            self.assertIsNone(meter.auth.pending)
+            self.assertEqual(meter.auth.challenge_type, "unsupported")
+            with self.assertRaises(api.CodeExpired):
+                await meter.respond("001234")
+
+    async def test_attempt_limit_expiry_and_private_errors(self):
+        marker = uuid4().hex
+        bad = Response(400, {"__type": "CodeMismatchException", "message": marker})
+        meter = client(challenge(USERNAME=marker), bad, bad, bad)
+        with self.assertRaises(api.VerificationRequired):
+            await meter.connect("demo")
+        for code in ("", "12 3456", "1234\n", "𝟭𝟮𝟯𝟰", "12345678901"):
+            with self.assertRaises(api.CodeRejected):
+                await meter.respond(code)
+        self.assertEqual(len(meter.session.calls), 1)
+        for error in (api.CodeRejected, api.CodeRejected, api.CodeExpired, api.CodeExpired):
+            with self.assertRaises(error) as caught:
+                await meter.respond("001234")
+            self.assertNotIn(marker, repr(caught.exception) + repr(meter.auth))
+        self.assertEqual(len(meter.session.calls), 4)
+        self.assertIsNone(meter.auth.pending)
+        meter = client(challenge())
+        with self.assertRaises(api.VerificationRequired):
+            await meter.connect("demo")
+        with patch.object(api, "monotonic", return_value=meter.auth.pending.expires):
+            with self.assertRaises(api.CodeExpired):
+                await meter.respond("123456")
+
+    async def test_no_replay_on_network_or_provider_errors(self):
+        for response, error in (
+            (Response(400, {"__type": "ExpiredCodeException"}), api.CodeExpired),
+            (Response(400, {"__type": "NotAuthorizedException"}), api.CodeExpired),
+            (Response(429), api.ApiError), (Response(302), api.ApiError),
+            (Response(200, TimeoutError()), api.ApiError), (challenge(), api.VerificationRequired),
+        ):
+            meter = client(challenge(), response)
+            with self.assertRaises(api.VerificationRequired):
+                await meter.connect("demo")
+            with self.assertRaises(error):
+                await meter.respond("123456")
+            self.assertIsNone(meter.auth.pending)
+            self.assertFalse(meter.auth.access)
+            self.assertFalse(meter.session.responses)
+
+    async def test_refresh_with_and_without_rotation_and_explicit_rejection(self):
+        first, rotated = uuid4().hex, uuid4().hex
+        one, two = login(), login()
+        one[0].body["AuthenticationResult"]["RefreshToken"] = first
+        two[0].body["AuthenticationResult"]["RefreshToken"] = rotated
+        refused = Response(400, {"__type": "NotAuthorizedException"})
+        meter = client(*one, *two, *login(), refused, *login())
+        for _ in range(4):
+            meter.auth.invalidate_access()
+            await meter.connect("demo")
+        posts = [kw for method, _, kw in meter.session.calls if method == "POST"]
+        self.assertEqual(len(posts), 5)
+        for i, expected in enumerate((first, rotated, rotated), 1):
+            self.assertTrue(posts[i]["headers"]["X-Amz-Target"].endswith(".GetTokensFromRefreshToken"))
+            self.assertEqual(set(posts[i]["json"]), {"ClientId", "RefreshToken"})
+            self.assertEqual(posts[i]["json"]["RefreshToken"], expected)
+        self.assertEqual(posts[4]["json"]["AuthFlow"], "USER_PASSWORD_AUTH")
+        self.assertFalse(meter.auth.refresh)
+        self.assertTrue(meter.auth.refreshed)
+
+    async def test_no_password_retry_on_refresh_throttle_or_transient_failure(self):
+        malformed = login()[0]
+        malformed.body["AuthenticationResult"]["RefreshToken"] = ["invalid"]
+        for failure in (Response(429), Response(503), Response(200, TimeoutError()), Response(307),
+                        malformed,
+                        Response(400, {"__type": "NotAuthorizedException"}, retry="120"),
+                        Response(400, {"__type": "TooManyRequestsException"})):
+            meter = client(failure)
+            meter.auth.refresh = uuid4().hex
+            with self.assertRaises(api.ApiError):
+                await meter.connect("demo")
+            self.assertEqual(len(meter.session.calls), 1)
+            self.assertTrue(meter.auth.refresh)
+            meter.clear_credentials()
+
+    async def test_refresh_reuse_or_provider_wait_does_not_trigger_password_login(self):
+        meter = client(Response(400, {"__type": "RefreshTokenReuseException"}))
+        meter.auth.refresh = uuid4().hex
+        with self.assertRaises(api.InvalidCredentials):
+            await meter.connect("demo")
+        self.assertEqual(len(meter.session.calls), 1)
+        meter.clear_credentials()
+        meter = client(*login(), Response(401, retry="900"))
+        await meter.connect("demo")
+        with self.assertRaises(api.ApiError) as err:
+            await meter.consumption(2026)
+        self.assertEqual(err.exception.retry_after, 900)
+        self.assertEqual(len(meter.session.calls), 4)
+        meter.clear_credentials()
+
     async def test_default_and_regional_routes_survive_reconnect(self):
         national = client(*login())
         await national.connect("demo")
@@ -331,7 +470,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(api.ApiError) as caught:
                 await meter.consumption(2026)
         text = repr(meter) + repr(meter.account_data) + str(caught.exception)
-        for private in (meter._username, meter._password, meter._access, meter.account_data.numero_compteur,
+        for private in (meter._username, meter._password, meter.auth.access, meter.account_data.numero_compteur,
                         marker, "/abonnements/", "/consommations/"):
             self.assertFalse(private in text, "Sensitive field in diagnostic text")
 
@@ -357,21 +496,30 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_per_meter_isolation_and_unload(self):
         first, second = client(*login()), client(*login("B"))
         await asyncio.gather(first.connect("demo"), second.connect("other"))
-        self.assertTrue(first._access != second._access)
+        self.assertTrue(first.auth.access != second.auth.access)
         self.assertEqual(second.account_data.id_abonnement, "other")
         with self.assertRaises(api.ApiError):
             await first.connect("other")
         first.clear_credentials()
-        self.assertFalse(first._access or first._username or first._password)
-        self.assertTrue(bool(second._access))
+        self.assertFalse(first.auth.access or first._username or first._password)
+        self.assertTrue(bool(second.auth.access))
 
-    async def test_no_other_tokens_kept(self):
+    async def test_only_refresh_and_access_held_in_memory_until_unload(self):
         responses = login()
         marker = uuid4().hex
-        responses[0].body["AuthenticationResult"].update(IdToken=marker, RefreshToken=marker)
+        refresh = uuid4().hex
+        responses[0].body["AuthenticationResult"].update(
+            IdToken=marker, RefreshToken=refresh, NewDeviceMetadata={"DeviceKey": marker}
+        )
         meter = client(*responses)
         await meter.connect("demo")
         self.assertFalse(marker in repr(vars(meter)))
+        self.assertTrue(meter.auth.device_offered)
+        self.assertFalse(hasattr(meter.auth, "id_token"))
+        self.assertEqual(meter.auth.refresh, refresh)
+        self.assertNotIn(refresh, repr(vars(meter)))
+        meter.clear_credentials()
+        self.assertFalse(meter.auth.refresh or meter.auth.access or meter.auth.timer)
         self.assertTrue(responses[0].closed)
 
     async def test_reject_unsafe_or_incomplete_sessions(self):
@@ -388,7 +536,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(api.ApiError):
                 await meter.connect("demo")
             self.assertTrue(response.closed)
-            self.assertFalse(meter._access)
+            self.assertFalse(meter.auth.access)
 
     async def test_redirects_and_oversized_readings(self):
         with self.assertRaises(api.ApiError):

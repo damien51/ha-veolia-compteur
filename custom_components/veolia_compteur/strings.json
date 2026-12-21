@@ -22,6 +22,11 @@
         "description": "Check the selected portal before signing in. If several subscriptions are available, choose one to add.",
         "data": {"portal": "Customer portal", "email": "Email", "password": "Password"}
       },
+      "mfa_code": {
+        "title": "Verify your sign-in",
+        "description": "Portal: {portal}. Enter only the code for this sign-in. Check your email (including spam), SMS or authenticator app. The code is not saved. If the session has expired, sign in again.",
+        "data": {"code": "Verification code"}
+      },
       "subscription": {
         "title": "Choose a subscription",
         "description": "Add the integration again for each additional meter.",
@@ -43,9 +48,14 @@
       "lookup_failed": "The directory is unavailable. Try again or leave the field empty to choose manually.",
       "no_commune": "No matching town with a supported portal. Refine your search or leave the field empty to choose manually.",
       "invalid_auth": "Veolia refused the connection. Check the selected portal and your credentials.",
-      "cannot_connect": "Could not retrieve your subscription. Check the portal and any pending verification. Additional verification codes are not supported."
+      "invalid_code": "Invalid code. Check the digits for this sign-in.",
+      "expired": "Verification expired or interrupted. Sign in again to start a new session.",
+      "unsupported_verification": "This verification method is unavailable. Check your customer portal.",
+      "rate_limited": "Veolia has limited sign-in attempts. Please wait before trying again.",
+      "cannot_connect": "Could not retrieve your subscription. Check the portal and any pending verification."
     },
     "abort": {
+      "already_in_progress": "Another sign-in is in progress.",
       "invalid_portal": "Unknown portal or inconsistent subscription. Check your configuration.",
       "already_configured": "This subscription is already configured.",
       "unique_id_mismatch": "This account does not match the configured subscription.",
@@ -68,8 +78,11 @@
       },
       "finances": {
         "title": "Invoices and instalments",
-        "description": "Import amounts, dates, billed volumes and the payment schedule for this subscription. Users with access to the entities and card can view them. Recorder may retain their history even after disabling this option. Changing this setting reloads this subscription.",
-        "data": {"finances": "Enable finances for this subscription"}
+        "description": "Users with access to the entities or card can see amounts, dates, volumes and instalments. Recorder may retain history after disabling this option. Enabling or disabling finances reloads this meter. Automatic pricing uses the estimated variable rate from tomorrow, even for an estimated invoice match. Set a base rate and annual fee (0 if none). The manual tariff is the fallback.",
+        "data": {
+          "finances": "Enable finances for this subscription",
+          "auto_forecast_price": "Use automatic pricing for forecasts only"
+        }
       },
       "alerts": {
         "title": "Delayed consumption alerts",
@@ -106,7 +119,7 @@
       },
       "settings": {
         "title": "Synchronization and base tariff",
-        "description": "The alert turns on when the last daily reading is older than the limit. Changing the interval triggers a refresh. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last consumption day, inclusive.",
+        "description": "24 h recommended: readings are daily. Financial data is fetched automatically at most once per local day while loaded. Changing the interval reschedules updates. The alert turns on when the last reading is older than the limit. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last consumption day, inclusive.",
         "data": {
           "interval_hours": "Refresh interval",
           "delay_limit": "Alert after this many days",
@@ -148,6 +161,85 @@
       "billed_previous_year": {"name": "Volume billed last year"},
       "billed_volume_delta": {"name": "Readings minus billed volume"},
       "invoice_price": {"name": "Average billed price including tax"},
+      "estimated_invoice_price": {"name": "Estimated average price including tax and fixed fee"},
+      "estimated_variable_price": {"name": "Estimated price including tax excluding fixed fee"},
+      "billed_price_year": {
+        "name": "Average price including tax for periods ending this year",
+        "state_attributes": {
+          "reliability": {"name": "Reliability", "state": {"confirmed": "Confirmed", "estimated": "Estimated", "global_estimate": "Aggregate estimate", "unavailable": "Unavailable"}},
+          "invoices": {"name": "Invoices issued during the year"},
+          "periods": {"name": "Periods included"},
+          "estimated_periods": {"name": "Of which estimated matches"},
+          "reason": {
+            "name": "Reason",
+            "state": {
+              "no_data": "No periods available",
+              "unmatched": "Unmatched invoice or period",
+              "ambiguous": "Multiple matches or overlapping periods",
+              "invalid_dates": "Inconsistent or future dates",
+              "non_positive": "Credit, zero amount or zero volume"
+            }
+          }
+        }
+      },
+      "billed_price_previous_year": {
+        "name": "Average price including tax for periods ending last year",
+        "state_attributes": {
+          "reliability": {"name": "Reliability", "state": {"confirmed": "Confirmed", "estimated": "Estimated", "global_estimate": "Aggregate estimate", "unavailable": "Unavailable"}},
+          "invoices": {"name": "Invoices issued during the year"},
+          "periods": {"name": "Periods included"},
+          "estimated_periods": {"name": "Of which estimated matches"},
+          "reason": {
+            "name": "Reason",
+            "state": {
+              "no_data": "No periods available",
+              "unmatched": "Unmatched invoice or period",
+              "ambiguous": "Multiple matches or overlapping periods",
+              "invalid_dates": "Inconsistent or future dates",
+              "non_positive": "Credit, zero amount or zero volume"
+            }
+          }
+        }
+      },
+      "billed_price_change": {
+        "name": "Annual change in average price including tax",
+        "state_attributes": {
+          "reliability": {"name": "Reliability", "state": {"confirmed": "Confirmed", "estimated": "Estimated", "global_estimate": "Aggregate estimate", "unavailable": "Unavailable"}},
+          "reason": {"name": "Reason", "state": {
+            "missing_average": "Missing annual average",
+            "missing_totals": "Missing or unusable annual totals",
+            "different_periods": "Incomplete or non-comparable periods"
+          }}
+        }
+      },
+      "price_match": {
+        "name": "Billed price reliability",
+        "state": {
+          "confirmed": "Confirmed by billing dates",
+          "estimated": "Estimated from issue date",
+          "no_period": "Missing or incomplete period",
+          "no_volume": "Zero billed volume",
+          "no_invoice": "Invoice unavailable",
+          "ambiguous": "Multiple possible matches",
+          "conflict": "Conflicting dates",
+          "credit": "Credit or zero amount",
+          "outside_window": "Issued outside the seven-day window"
+        }
+      },
+      "forecast_price_source": {
+        "name": "Forecast pricing from tomorrow",
+        "state": {
+          "manual": "Manual tariff",
+          "no_base": "Missing base tariff",
+          "no_match": "Manual tariff: no matching invoice",
+          "missing_fee": "Manual tariff: annual fee required",
+          "invalid_rate": "Manual tariff: unusable variable rate",
+          "stale": "Manual tariff: billing period too old",
+          "dated": "Manual tariff: dated tariff change",
+          "confirmed_bill": "Automatic: matching billing dates",
+          "estimated_bill": "Automatic: estimated invoice match"
+        }
+      },
       "invoice_delta": {"name": "Invoice minus estimate"},
       "usual_payment": {"name": "Usual instalment"},
       "next_payment": {"name": "Next scheduled payment"},

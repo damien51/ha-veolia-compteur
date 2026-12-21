@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 from . import VeoliaEntry
 from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, CONF_TARIFFS
 from .coordinator import VeoliaCoordinator
+from .finance import FORECAST_SOURCES, PRICE_MATCHES
 from .models import DailyAverage, PeriodChange, WeekSummary, tariff_on
 
 PARALLEL_UPDATES = 0
@@ -49,11 +50,25 @@ FINANCE_UNITS = {
         "billed_volume", "billed_index", "billed_year", "billed_previous_year", "billed_volume_delta",
     ), "m³"),
     "invoice_price": "EUR/m³",
+    "estimated_invoice_price": "EUR/m³",
+    "estimated_variable_price": "EUR/m³",
+    "billed_price_year": "EUR/m³",
+    "billed_price_previous_year": "EUR/m³",
+    "billed_price_change": PERCENTAGE,
     "plan_progress": PERCENTAGE,
     "plan_count": None,
     "future_count": None,
 }
 FINANCE_SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key, translation_key=key, device_class=SensorDeviceClass.ENUM,
+            options=list(choices), icon="mdi:information-outline",
+        )
+        for key, choices in (
+            ("price_match", PRICE_MATCHES), ("forecast_price_source", FORECAST_SOURCES),
+        )
+    ),
     *(
         SensorEntityDescription(
             key=key, translation_key=key, device_class=SensorDeviceClass.DATE,
@@ -235,7 +250,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""
         await super().async_added_to_hass()
-        if self._source_key in ("reading_delay", "water_price") or self._source_key in FINANCE_KEYS:
+        if (self._source_key in ("reading_delay", "water_price") or self._source_key in FINANCE_KEYS
+                or self.entity_description.key in (
+                    "forecast_month_cost", "forecast_year_cost", "forecast_average_cost",
+                )):
             self.async_on_remove(
                 async_track_time_change(
                     self.hass, self._midnight, hour=0, minute=0, second=0
@@ -258,7 +276,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
             options = self.coordinator.entry.options
             return self.coordinator.data.forecasts(
                 options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE, 0.0),
-                options.get(CONF_TARIFFS),
+                self.coordinator.forecast_history,
             ).get(self.entity_description.key)
         if self._source_key in AUDIT_UNITS:
             return self.coordinator.data.audit[self._source_key]
@@ -298,6 +316,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
                 schedule = self.coordinator.finance_summary.get("schedule")
                 if schedule is not None:
                     return {"schedule": schedule}
+            if self._source_key in ("billed_price_year", "billed_price_previous_year", "billed_price_change"):
+                return self.coordinator.finance_summary.get(f"{self._source_key}_attributes")
             return None
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None

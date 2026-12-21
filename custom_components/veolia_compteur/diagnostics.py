@@ -18,6 +18,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: VeoliaE
         "last_update_success": coordinator.last_update_success,
         "consecutive_failures": coordinator.consecutive_failures,
         "last_error_type": coordinator.last_failure,
+        "authentication": coordinator.auth_report(),
         "readings": len(days),
         "first_day": min(days).isoformat() if days else None,
         "last_day": max(days).isoformat() if days else None,

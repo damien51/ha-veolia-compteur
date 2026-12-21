@@ -1,8 +1,10 @@
 """Set up or reauthenticate a Veolia customer account in the UI."""
 
+import asyncio
 from collections.abc import Mapping
 from datetime import date
 from math import isfinite
+from time import monotonic
 from typing import Any
 
 import probatio
@@ -17,7 +19,6 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.selector import (
     BooleanSelector,
     DateSelector,
@@ -33,8 +34,14 @@ from homeassistant.helpers.selector import (
 )
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from . import sessions
+from .api import (
+    ApiError, AuthState, ChooseSubscription, CodeExpired, CodeRejected, InvalidCredentials,
+    VerificationRequired,
+)
 from .const import (
     CONF_ANNUAL_FEE,
+    CONF_AUTO_PRICE,
     CONF_DELAY_LIMIT,
     CONF_FINANCES,
     CONF_INTERVAL_HOURS,
@@ -46,9 +53,10 @@ from .const import (
     DEFAULT_PORTAL,
     DOMAIN,
     INTERVAL_HOURS,
+    LEGACY_INTERVAL_HOURS,
     NAME,
 )
-from .coordinator import ChooseSubscription, async_login, async_lookup_communes
+from .coordinator import async_login, async_lookup_communes
 from .models import ALERT_DEFAULTS, tariff_on
 from .portals import PORTALS
 
@@ -63,6 +71,42 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 3
     _portal = DEFAULT_PORTAL
+    _credentials = None
+    _selected = None
+    _auth: AuthState | None = None
+    _entry_login = None
+    _timeout: asyncio.TimerHandle | None = None
+    _retry_at = 0.0
+    _busy = False
+    _removed = False
+
+    @callback
+    def _forget(self):
+        if self._timeout:
+            self._timeout.cancel()
+            self._timeout = None
+        if self._auth:
+            self._auth.clear()
+            self._auth = None
+        self._credentials = self._selected = None
+        self._entry_login = None
+        self._choices = ()
+
+    @callback
+    def async_remove(self):
+        """Also called when the user closes the dialog."""
+        self._removed = True
+        self._forget()
+        super().async_remove()
+
+    def _hold(self, credentials, auth):
+        self._credentials, self._auth = credentials, auth
+        deadline = auth.pending.expires if auth.pending else min(auth.expires, monotonic() + 900)
+        if self._timeout:
+            self._timeout.cancel()
+        self._timeout = asyncio.get_running_loop().call_later(
+            max(0, deadline - monotonic()), self._forget
+        )
 
     @staticmethod
     @callback
@@ -114,7 +158,16 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._async_credentials(user_input)
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """Ask for credentials again after a confirmed authentication failure."""
+        """Resume a pending verification without triggering a second code."""
+        entry = self._get_reauth_entry()
+        auth = sessions.claim(
+            self.hass, entry.unique_id, entry.data, reauth_id=entry.entry_id
+        )
+        if auth is not None:
+            self._portal = entry.data.get(CONF_PORTAL, DEFAULT_PORTAL)
+            self._entry_login = entry.data
+            self._hold(entry.data, auth)
+            return await self.async_step_mfa_code()
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -128,9 +181,10 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._async_credentials(user_input)
 
     async def async_step_subscription(self, user_input=None):
+        if self._auth is None or self._auth.expires <= monotonic():
+            return await self._async_credentials(None, error="expired")
         if user_input is not None and user_input["subscription"] in self._choices:
-            credentials, self._credentials = self._credentials, None
-            return await self._async_credentials(credentials, user_input["subscription"])
+            return await self._async_credentials(self._credentials, user_input["subscription"])
         return self.async_show_form(
             step_id="subscription",
             data_schema=probatio.Schema({
@@ -140,11 +194,34 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
             }),
         )
 
+    async def async_step_mfa_code(self, user_input=None):
+        if (not self._auth or not self._auth.pending
+                or monotonic() >= self._auth.pending.expires):
+            return await self._async_credentials(None, error="expired")
+        if user_input is not None:
+            return await self._async_credentials(
+                self._credentials, self._selected, code=user_input["code"].strip()
+            )
+        return self._code_form()
+
+    def _code_form(self, error=None):
+        return self.async_show_form(
+            step_id="mfa_code",
+            data_schema=probatio.Schema({probatio.Required(probatio.Secret("code")): str}),
+            description_placeholders={"portal": PORTALS[self._portal].name},
+            errors={"base": error} if error else {},
+        )
+
     async def _async_credentials(
-        self, user_input: dict[str, Any] | None, selected: str | None = None
+        self, user_input: Mapping[str, Any] | None, selected: str | None = None,
+        *, code: str | None = None, error: str | None = None,
     ) -> ConfigFlowResult:
         """Validate credentials and reject duplicate or different subscriptions."""
-        errors: dict[str, str] = {}
+        if self._busy or self._removed:
+            return self.async_abort(reason="already_in_progress")
+        errors = {"base": error} if error else {}
+        if error:
+            self._forget()
         reauth = self.source == SOURCE_REAUTH
         reconfigure = self.source == SOURCE_RECONFIGURE
         entry = self._get_reauth_entry() if reauth else (
@@ -152,6 +229,9 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         if entry is not None:
             # Reauthentication must never move a subscription to another backend.
+            if self._entry_login is not None and not sessions.same_login(self._entry_login, entry.data):
+                self._forget()
+                return self.async_abort(reason="already_in_progress")
             self._portal = entry.data.get(CONF_PORTAL, DEFAULT_PORTAL)
             try:
                 selected = PORTALS[self._portal].subscription(entry.unique_id)
@@ -162,36 +242,62 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="invalid_portal")
             self._portal = user_input[CONF_PORTAL]
         portal = PORTALS[self._portal]
+        if user_input is not None and monotonic() < self._retry_at:
+            errors["base"] = "rate_limited"
+            user_input = None
         if user_input is not None:
             credentials = {
                 CONF_PORTAL: self._portal,
                 CONF_EMAIL: user_input[CONF_EMAIL].strip(),
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
+            if self._auth and (
+                user_input is not self._credentials
+                or not sessions.same_login(self._credentials, credentials)
+            ):
+                return await self._async_credentials(None, error="expired")
+            self._busy = True
+            if entry is not None:
+                self._entry_login = entry.data
+            auth = self._auth or AuthState()
+            self._auth = auth
+            if self._timeout:
+                self._timeout.cancel()
+                self._timeout = None
             try:
-                client = await async_login(self.hass, credentials, selected)
+                client = await async_login(self.hass, credentials, selected, auth=auth, code=code)
+            except VerificationRequired:
+                if auth.pending and not self._removed:
+                    self._selected = selected
+                    self._hold(credentials, auth)
+                    return self._code_form()
+                errors["base"] = "unsupported_verification"
+            except CodeRejected:
+                if auth.pending and not self._removed:
+                    self._hold(credentials, auth)
+                    return self._code_form("invalid_code")
+                errors["base"] = "expired"
+            except CodeExpired:
+                errors["base"] = "expired"
             except ChooseSubscription as choice:
-                self._credentials = credentials
+                self._hold(credentials, auth)
                 self._choices = choice.choices
                 return await self.async_step_subscription()
-            except ConfigEntryAuthFailed:
+            except InvalidCredentials:
                 errors["base"] = "invalid_auth"
-            except UpdateFailed:
-                errors["base"] = "cannot_connect"
+            except ApiError as exc:
+                if exc.retry_after:
+                    self._retry_at = monotonic() + exc.retry_after
+                errors["base"] = "rate_limited" if exc.retry_after else "cannot_connect"
             else:
-                subscription = str(client.account_data.id_abonnement)
-                unique_id = portal.unique_id(subscription)
-                await self.async_set_unique_id(unique_id)
-                if entry is not None:
-                    self._abort_if_unique_id_mismatch()
-                    return self.async_update_reload_and_abort(
-                        entry, data_updates=credentials,
-                        reason="reauth_successful" if reauth else "reconfigure_successful",
-                    )
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(
-                    title=f"{NAME} {unique_id}", data=credentials
-                )
+                unique_id = portal.unique_id(str(client.account_data.id_abonnement))
+                return await self._finish_login(entry, unique_id, credentials, auth)
+            finally:
+                self._busy = False
+                if self._removed:
+                    auth.clear()
+                if self._removed or not self._timeout:
+                    self._forget()
         fields = {}
         if entry is None:
             fields[probatio.Required(CONF_PORTAL, default=self._portal)] = SelectSelector(
@@ -207,6 +313,35 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"portal": portal.name} if entry is not None else None,
             errors=errors,
         )
+
+    async def _finish_login(self, entry, unique_id, credentials, auth):
+        """Only transfer a verified session once the entry identity is settled."""
+        await self.async_set_unique_id(unique_id)
+        if entry is not None:
+            self._abort_if_unique_id_mismatch()
+            if self._entry_login is None or not sessions.same_login(self._entry_login, entry.data):
+                return self.async_abort(reason="already_in_progress")
+        else:
+            self._abort_if_unique_id_configured()
+        if self._removed:
+            return self.async_abort(reason="already_in_progress")
+        if entry is not None:
+            result = self.async_update_and_abort(
+                entry, data_updates=credentials,
+                reason="reauth_successful" if self.source == SOURCE_REAUTH else "reconfigure_successful",
+            )
+        else:
+            result = self.async_create_entry(
+                title=f"{NAME} {unique_id}", data=credentials,
+                options={CONF_INTERVAL_HOURS: DEFAULT_INTERVAL_HOURS},
+            )
+        sessions.offer(self.hass, unique_id, credentials, auth)
+        self._auth = None
+        if entry is not None:
+            # The password can be unchanged after MFA. Always reload exactly this
+            # entry, after its one-shot session is available for the first poll.
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        return result
 
 
 class VeoliaOptionsFlow(OptionsFlow):
@@ -229,14 +364,21 @@ class VeoliaOptionsFlow(OptionsFlow):
         """Financial data is opt-in for each subscription."""
         options = self.config_entry.options
         if user_input is not None:
+            enabled = user_input[CONF_FINANCES] is True
             return self.async_create_entry(
-                title="", data={**options, CONF_FINANCES: user_input[CONF_FINANCES] is True}
+                title="", data={
+                    **options, CONF_FINANCES: enabled,
+                    CONF_AUTO_PRICE: enabled and user_input.get(CONF_AUTO_PRICE) is True,
+                },
             )
         return self.async_show_form(
             step_id="finances",
             data_schema=probatio.Schema({
                 probatio.Required(
                     CONF_FINANCES, default=options.get(CONF_FINANCES, False)
+                ): BooleanSelector(),
+                probatio.Required(
+                    CONF_AUTO_PRICE, default=options.get(CONF_AUTO_PRICE, False)
                 ): BooleanSelector(),
             }),
         )
@@ -386,6 +528,9 @@ class VeoliaOptionsFlow(OptionsFlow):
                     title="", data=options
                 )
 
+        intervals = INTERVAL_HOURS
+        if str(self.config_entry.options.get(CONF_INTERVAL_HOURS)) == "1":
+            intervals = ("1", *intervals)
         schema = probatio.Schema(
             {
                 probatio.Required(CONF_INTERVAL_HOURS): SelectSelector(
@@ -393,7 +538,7 @@ class VeoliaOptionsFlow(OptionsFlow):
                         mode=SelectSelectorMode.DROPDOWN,
                         options=[
                             {"value": hours, "label": f"{hours} h"}
-                            for hours in INTERVAL_HOURS
+                            for hours in intervals
                         ],
                     )
                 ),
@@ -423,7 +568,7 @@ class VeoliaOptionsFlow(OptionsFlow):
             data_schema=self.add_suggested_values_to_schema(
                 schema,
                 {
-                    CONF_INTERVAL_HOURS: DEFAULT_INTERVAL_HOURS,
+                    CONF_INTERVAL_HOURS: LEGACY_INTERVAL_HOURS,
                     CONF_DELAY_LIMIT: DEFAULT_DELAY_LIMIT,
                     CONF_ANNUAL_FEE: 0.0,
                     **self.config_entry.options,

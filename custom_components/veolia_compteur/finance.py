@@ -1,14 +1,24 @@
 """Allowlisted financial data for one Veolia subscription. No document references."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 import re
 
 from .models import _daily_fee, tariff_on
 
 CENT = Decimal("0.01")
+ISSUE_WINDOW = 7
+COMPARISON_WINDOW = 7
+PRICE_MATCHES = (
+    "confirmed", "estimated", "no_period", "no_volume", "no_invoice",
+    "ambiguous", "conflict", "credit", "outside_window",
+)
+FORECAST_SOURCES = (
+    "manual", "no_base", "no_match", "missing_fee", "invalid_rate",
+    "stale", "dated", "confirmed_bill", "estimated_bill",
+)
 
 
 def _day(value) -> date:
@@ -161,13 +171,258 @@ def _schedule(items, today):
     }
 
 
-def _compare(period, bills, daily, price, fee, history):
-    """Match both boundaries; an issue date is never proof of a billing period."""
+def _latest_match(periods, bills, today):
+    """Only estimate when the last document and last period are mutually unique."""
+    if not periods or not periods[-1].start:
+        return "no_period", None
+    last = periods[-1]
+    if not last.volume:
+        return "no_volume", None
+    if not bills:
+        return "no_invoice", None
+    if last.end > today or bills[-1].issued > today:
+        return "conflict", None
+    if len(periods) > 1 and periods[-2].end > last.start:
+        return "ambiguous", None
+    exact = [b for b in bills if (b.start, b.end) == (last.start, last.end)]
+    if len(exact) > 1:
+        return "ambiguous", None
+    if exact:
+        bill = exact[0]
+        # A later adjustment or a second document naming the same end date
+        # makes the latest invoice unsafe to use for a forward projection.
+        if any(b is not bill and (
+            b.issued >= bill.issued or b.end == last.end
+            or (not b.end and b.issued >= last.end)
+        ) for b in bills):
+            return "ambiguous", None
+        return ("confirmed", bill) if bill.amount > 0 else ("credit", None)
+    bill = bills[-1]
+    if bill.amount <= 0:
+        return "credit", None
+    if (bill.start and bill.start != last.start) or (bill.end and bill.end != last.end):
+        return "conflict", None
+    if not 0 <= (bill.issued - last.end).days <= ISSUE_WINDOW:
+        return "outside_window", None
+    if any(b.issued >= last.end or b.end == last.end for b in bills[:-1]):
+        return "ambiguous", None
+    if len(periods) > 1 and (bill.issued - periods[-2].end).days <= ISSUE_WINDOW:
+        return "ambiguous", None
+    return "estimated", bill
+
+
+def _annual_matches(periods, bills):
+    """Resolve each invoice once, across year boundaries, before grouping by year."""
+    by_end = {p.end.toordinal(): p for p in periods}
+    matches = {}
+    issues = {}
+    for bill in bills:
+        # Explicit boundaries take precedence even when processing took over a week.
+        period = by_end.get(bill.end.toordinal()) if bill.end else None
+        exact = bool(period and period.start and period.start == bill.start)
+        if not exact:
+            candidates = [
+                p for delay in range(ISSUE_WINDOW + 1)
+                if (p := by_end.get(bill.issued.toordinal() - delay)) is not None
+                and (not bill.end or bill.end == p.end)
+                and (not bill.start or not p.start or bill.start == p.start)
+            ]
+            if not candidates:
+                issues.setdefault((bill.end or bill.issued).year, "unmatched")
+                continue
+            if len(candidates) > 1:
+                for candidate in candidates:
+                    issues[candidate.end.year] = "ambiguous"
+                continue
+            period = candidates[0]
+        if period.end in matches:
+            issues[period.end.year] = "ambiguous"
+        else:
+            matches[period.end] = (bill, exact)
+    return matches, issues
+
+
+def _comparison_quality(current, previous):
+    """Compare equivalent billing cycles, allowing small calendar shifts."""
+    if len(current) != len(previous):
+        return "unavailable"
+    quality = "confirmed"
+    for (start, end), (old_start, old_end) in zip(current, previous, strict=True):
+        if not start or not old_start:
+            return "unavailable"
+        if abs(((end - start) - (old_end - old_start)).days) > COMPARISON_WINDOW:
+            return "unavailable"
+        for day, old_day in ((start, old_start), (end, old_end)):
+            try:
+                anniversary = old_day.replace(year=old_day.year + 1)
+            except ValueError:  # February 29
+                anniversary = date(old_day.year + 1, 2, 28)
+                quality = "estimated"
+            if abs((day - anniversary).days) > COMPARISON_WINDOW:
+                return "unavailable"
+            if day != anniversary:
+                quality = "estimated"
+    return quality
+
+
+def _calendar_totals(today, periods, bills, results):
+    """Keep the original calendar totals; derive indicative ratios separately."""
+    averages = {}
+    for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
+        documents = [bill for bill in bills if bill.issued.year == year]
+        readings = [period for period in periods if period.end.year == year]
+        if documents:
+            results[f"invoiced_{suffix}"] = sum(bill.amount for bill in documents)
+        if readings:
+            results[f"billed_{suffix}"] = sum(period.volume for period in readings)
+        if not documents or not readings:
+            continue
+        if any(b.amount <= 0 or b.issued > today or (b.end and b.end > today)
+               or (b.start and b.end and b.start >= b.end) for b in documents):
+            continue
+        if any(p.volume <= 0 or p.end > today for p in readings):
+            continue
+        averages[year] = results[f"invoiced_{suffix}"] / results[f"billed_{suffix}"]
+    return averages
+
+
+def _annual_prices(today, periods, bills):
+    """Prefer unique matches; use calendar totals only for missing matches."""
+    periods = periods or ()
+    bills = bills or ()
+    matches, issues = _annual_matches(periods, bills)
+    grouped = defaultdict(list)
+    previous_end = None
+    for period in periods:
+        year = period.end.year
+        match = matches.get(period.end)
+        start = period.start or (match[0].start if match else None)
+        if period.end > today or (start and start >= period.end):
+            issues[year] = "invalid_dates"
+        elif start and previous_end and start < previous_end:
+            issues[year] = "ambiguous"
+        elif period.volume <= 0:
+            issues[year] = "non_positive"
+        if match is None:
+            issues.setdefault(year, "unmatched")
+        else:
+            bill, exact = match
+            if bill.issued > today:
+                issues[year] = "invalid_dates"
+            elif bill.amount <= 0:
+                issues[year] = "non_positive"
+            grouped[year].append((start, period, bill, exact))
+        previous_end = period.end
+
+    results = {}
+    calendar = _calendar_totals(today, periods, bills, results)
+    comparable = []
+    global_estimate = False
+    for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
+        key = f"billed_price_{suffix}"
+        rows = grouped[year]
+        if issues.get(year) == "unmatched" and year in calendar:
+            global_estimate = True
+            with localcontext() as ctx:
+                ctx.prec = 50
+                results[key] = round(calendar[year], 4)
+            results[f"{key}_attributes"] = {
+                "reliability": "global_estimate", "reason": "unmatched",
+                "periods": sum(p.end.year == year for p in periods),
+                "invoices": sum(b.issued.year == year for b in bills),
+            }
+            continue
+        if year in issues or not rows:
+            results[f"{key}_attributes"] = {
+                "reliability": "unavailable", "reason": issues.get(year, "no_data"),
+            }
+            continue
+        amount = sum(bill.amount for _, _, bill, _ in rows)
+        volume = sum(period.volume for _, period, _, _ in rows)
+        average = amount / volume
+        estimated = sum(not exact for _, _, _, exact in rows)
+        results[key] = round(average, 4)
+        results[f"{key}_attributes"] = {
+            "reliability": "estimated" if estimated else "confirmed",
+            "periods": len(rows), "estimated_periods": estimated,
+        }
+        coverage = [(start, period.end) for start, period, _, _ in rows]
+        comparable.append((coverage, average, estimated))
+
+    if "billed_price_year" not in results or "billed_price_previous_year" not in results:
+        results["billed_price_change_attributes"] = {
+            "reliability": "unavailable", "reason": "missing_average",
+        }
+        return results
+    if global_estimate:
+        # Use the same calendar convention on BOTH sides. Otherwise a January
+        # invoice matched to December could count in both sides of the comparison.
+        if len(calendar) != 2:
+            results["billed_price_change_attributes"] = {
+                "reliability": "unavailable", "reason": "missing_totals",
+            }
+            return results
+        current_price, previous_price = calendar[today.year], calendar[today.year - 1]
+        quality = "global_estimate"
+    else:
+        current, previous = comparable
+        quality = _comparison_quality(current[0], previous[0])
+        if quality == "unavailable":
+            results["billed_price_change_attributes"] = {
+                "reliability": quality, "reason": "different_periods",
+            }
+            return results
+        current_price, previous_price = current[1], previous[1]
+        if current[2] or previous[2]:
+            quality = "estimated"
+    results["billed_price_change_attributes"] = {"reliability": quality}
+    with localcontext() as ctx:
+        ctx.prec = 50
+        change = (current_price / previous_price - 1) * 100
+        results["billed_price_change"] = round(change, 2)
+    return results
+
+
+def _variable_price(period, bill, fee, history):
+    """Subtract configured daily fees, not payments. Bound work on malformed dates."""
+    days = (period.end - period.start).days
+    if not 0 < days <= 732:
+        return None
+    fixed = Decimal(0)
+    for offset in range(days):
+        day = period.start + timedelta(days=offset)
+        _, annual = tariff_on(day, None, fee, history)
+        if annual is None:
+            return None
+        fixed += _daily_fee(day, annual)
+        if fixed >= bill.amount:
+            return None
+    net = bill.amount - fixed.quantize(CENT, rounding=ROUND_HALF_UP)
+    return round(net / period.volume, 4) if net > 0 else None
+
+
+def _forecast_source(today, result, price, fee, history, automatic):
+    if price is None:
+        return "no_base"
+    if not automatic:
+        return "manual"
+    if result["price_match"] not in ("confirmed", "estimated"):
+        return "no_match"
+    if not result.get("estimated_variable_price"):
+        return "missing_fee" if fee is None else "invalid_rate"
+    if (today - result["billed_end"]).days > 366:
+        return "stale"
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    if any(result["billed_start"].isoformat() < stamp <= tomorrow for stamp in history or ()):
+        return "dated"
+    return "confirmed_bill" if result["price_match"] == "confirmed" else "estimated_bill"
+
+
+def _compare(period, bill, daily, price, fee, history):
+    """Only an exact match may be used for a financial comparison."""
     start, end = period.start, period.end
     if not start:
         return {}
-    matches = [bill for bill in bills or () if (bill.start, bill.end) == (start, end)]
-    bill = matches[0] if len(matches) == 1 else None
     result = {}
     if bill and period.volume:
         result["invoice_price"] = round(bill.amount / period.volume, 4)
@@ -200,8 +455,10 @@ class Finances:
     periods: tuple[Period, ...] | None = None
     plan: tuple[Instalment, ...] | None = None
 
-    def summary(self, today, daily, price=None, fee=0, history=None):
+    def summary(self, today, daily, price=None, fee=None, history=None, *, automatic=False):
         result = _schedule(self.plan, today) if self.plan is not None else {}
+        match, bill = _latest_match(self.periods, self.invoices, today)
+        result["price_match"] = match
         if self.invoices:
             latest = self.invoices[-1]
             result["invoice_date"] = latest.issued
@@ -211,12 +468,17 @@ class Finances:
             last = self.periods[-1]
             result.update(billed_start=last.start, billed_end=last.end,
                           billed_volume=last.volume, billed_index=last.index)
-            result.update(_compare(last, self.invoices, daily, price, fee, history))
-        for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
-            amounts = [i.amount for i in self.invoices or () if i.issued.year == year]
-            volumes = [p.volume for p in self.periods or () if p.end.year == year]
-            if amounts:
-                result[f"invoiced_{suffix}"] = sum(amounts)
-            if volumes:
-                result[f"billed_{suffix}"] = sum(volumes)
+            result.update(_compare(
+                last, bill if match == "confirmed" else None, daily, price, fee or 0, history
+            ))
+            if bill:
+                if match == "estimated":
+                    result["estimated_invoice_price"] = round(bill.amount / last.volume, 4)
+                variable = _variable_price(last, bill, fee, history)
+                if variable is not None:
+                    result["estimated_variable_price"] = variable
+        result.update(_annual_prices(today, self.periods, self.invoices))
+        result["forecast_price_source"] = _forecast_source(
+            today, result, price, fee, history, automatic
+        )
         return result

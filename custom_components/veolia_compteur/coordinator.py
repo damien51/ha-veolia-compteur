@@ -3,8 +3,9 @@
 import asyncio
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import logging
+from math import ceil
 from time import monotonic
 
 from aiohttp import DummyCookieJar
@@ -18,23 +19,25 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from . import finance
-from .api import ApiError, InvalidCredentials, SubscriptionClient, search_communes
-from .api import ChooseSubscription as ChooseSubscription  # Re-export for config_flow.
+from . import finance, sessions
+from .api import (
+    ApiError, AuthState, InvalidCredentials, SubscriptionClient, VerificationRequired,
+    search_communes,
+)
 from .const import (
     CONF_ANNUAL_FEE,
+    CONF_AUTO_PRICE,
     CONF_FINANCES,
-    CONF_INTERVAL_HOURS,
     CONF_PORTAL,
     CONF_PRICE_PER_M3,
     CONF_TARIFFS,
     CORRECTION_WINDOW,
-    DEFAULT_INTERVAL_HOURS,
     DEFAULT_PORTAL,
     DOMAIN,
     HISTORY_MONTHS,
 )
-from .models import MeterData, month_start, parse_readings, restore_dates
+from .models import MeterData, month_start, parse_readings, restore_dates, tariff_on
+from .polling import MANUAL_COOLDOWN, Backoff, interval_hours, next_delay, retry_delay
 from .portals import PORTALS
 from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
 
@@ -43,10 +46,10 @@ _LOGGER = logging.getLogger(__name__)
 
 @contextmanager
 def _api_errors() -> Iterator[None]:
-    """Only confirmed credential failures should stop automatic polling."""
+    """A challenge needs a user, not another automatic login attempt."""
     try:
         yield
-    except InvalidCredentials as exc:
+    except (InvalidCredentials, VerificationRequired) as exc:
         raise ConfigEntryAuthFailed(str(exc)) from None
     except ApiError as exc:
         raise UpdateFailed(str(exc), retry_after=exc.retry_after) from None
@@ -72,27 +75,32 @@ async def async_lookup_communes(hass: HomeAssistant, query: str) -> dict[str, st
 
 
 def _client(
-    hass: HomeAssistant, credentials: Mapping[str, str], *, auto_cleanup: bool
+    hass: HomeAssistant, credentials: Mapping[str, str], *, auto_cleanup: bool,
+    auth: AuthState | None = None,
 ) -> SubscriptionClient:
     """Isolate cookies and authorization while using Home Assistant's TLS connector."""
     return SubscriptionClient(
         credentials[CONF_EMAIL],
         credentials[CONF_PASSWORD],
         portal=credentials.get(CONF_PORTAL, DEFAULT_PORTAL),
+        auth=auth,
         session=_session(hass, auto_cleanup=auto_cleanup),
     )
 
 
 async def async_login(
-    hass: HomeAssistant, credentials: Mapping[str, str], selected: str | None = None
+    hass: HomeAssistant, credentials: Mapping[str, str], selected: str | None = None,
+    *, auth: AuthState, code: str | None = None,
 ) -> SubscriptionClient:
-    """Config flows only need the verified subscription, not a live session."""
-    client = _client(hass, credentials, auto_cleanup=False)
+    """Keep only the flow's authentication state between forms, never its transport."""
+    client = _client(hass, credentials, auto_cleanup=False, auth=auth)
     try:
-        with _api_errors():
-            await client.connect(selected)
+        if code is not None:
+            await client.respond(code)
+        await client.connect(selected)
         return client
     finally:
+        client.take_auth()
         client.clear_credentials()
         client.session.detach()
 
@@ -106,7 +114,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             _LOGGER,
             config_entry=entry,
             name=DOMAIN,
-            update_interval=self.configured_interval(entry),
+            update_interval=timedelta(hours=interval_hours(entry.options)),
             # The sync timestamps advance even if the published volume is identical.
             always_update=True,
         )
@@ -116,18 +124,30 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             self._subscription = portal.subscription(entry.unique_id)
         except (KeyError, TypeError, ValueError):
             raise ConfigEntryError("Portail ou abonnement Veolia invalide") from None
-        self._client = _client(hass, entry.data, auto_cleanup=True)
+        self._client = _client(
+            hass, entry.data, auto_cleanup=True,
+            auth=sessions.claim(hass, entry.unique_id, entry.data),
+        )
         entry.async_on_unload(self._client.clear_credentials)
         self._volumes: dict[date, float] = {}
         self._months: dict[date, list[dict]] = {}
         self._prior_months: tuple[date, list[dict]] | None = None
         self._cost_lock = asyncio.Lock()
-        self._retry_at = 0.0
+        self._manual_rates = self._rate_settings()
+        self._backoff = Backoff.for_entry(hass, entry.entry_id)
+        self._manual_after = 0.0
+        self._manual = False
+        self._polling = False
+        self._blocked = False
+        self._interval = interval_hours(entry.options)
+        self._next_poll: datetime | None = None
+        self._correction_day: date | None = None
+        self._finance_fetch_day: date | None = None
+        self._auth_report: dict = {}
         self.finances_enabled = entry.options.get(CONF_FINANCES) is True
         self._finances = finance.Finances()
         self._finance_day: date | None = None
         self._finance_summary: dict = {}
-        self.consecutive_failures = 0
         self.last_failure = None
         self.device_info = DeviceInfo(
             identifiers={(DOMAIN, str(entry.unique_id))},
@@ -135,16 +155,77 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             name=entry.title,
         )
 
-    @staticmethod
-    def configured_interval(entry: ConfigEntry) -> timedelta:
-        """Keep the original six-hour cadence for existing installations."""
-        hours = entry.options.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
-        return timedelta(hours=int(hours))
+    @property
+    def consecutive_failures(self) -> int:
+        return self._backoff.failures
+
+    def _set_delay(self) -> None:
+        self._interval = interval_hours(self.entry.options)
+        now = dt_util.now()
+        self.update_interval = max(
+            next_delay(now, self._interval, self.entry.entry_id),
+            timedelta(seconds=max(0, ceil(self._backoff.retry_at - monotonic()) + 1)),
+        )
+        self._next_poll = now.astimezone(UTC) + self.update_interval
+
+    def reschedule(self) -> None:
+        """Changing a preference should not request a login or reset a failed poll."""
+        if self._interval != interval_hours(self.entry.options) and self.last_update_success:
+            self._set_delay()
+            self.async_set_updated_data(self.data)
+        else:
+            self.async_update_listeners()
+
+    async def async_request_refresh(self) -> None:
+        """Coalesce requests from the button and Home Assistant entity updates."""
+        if self._blocked:
+            raise HomeAssistantError("Réauthentification Veolia requise")
+        now = monotonic()
+        if now < self._backoff.retry_at:
+            raise HomeAssistantError("Nouvel essai Veolia différé")
+        if self._manual or self._polling or now < self._manual_after:
+            raise HomeAssistantError("Actualisation Veolia récente ou en cours")
+        self._manual = True
+        try:
+            # Core serializes this with first and scheduled refreshes.
+            await self.async_refresh()
+        finally:
+            self._manual = False
 
     def invalidate_finance_summary(self) -> None:
         """Recompute on the next state read after a sync or a tariff edit."""
         self._finance_day = None
         self._finance_summary = {}
+
+    def _rate_settings(self):
+        options = self.entry.options
+        return (options.get(CONF_PRICE_PER_M3), options.get(CONF_ANNUAL_FEE),
+                options.get(CONF_TARIFFS))
+
+    def manual_rates_changed(self) -> bool:
+        """Only manual tariff edits may trigger a historical cost recalculation."""
+        previous, self._manual_rates = self._manual_rates, self._rate_settings()
+        return previous != self._manual_rates
+
+    @property
+    def forecast_history(self):
+        """A temporary rate effective tomorrow; never used by Recorder or past costs."""
+        options = self.entry.options
+        history = options.get(CONF_TARIFFS)
+        if options.get(CONF_AUTO_PRICE) is not True:
+            return history
+        summary = self.finance_summary
+        if summary.get("forecast_price_source") not in ("confirmed_bill", "estimated_bill"):
+            return history
+        tomorrow = dt_util.now().date() + timedelta(days=1)
+        _, fee = tariff_on(tomorrow, None, options.get(CONF_ANNUAL_FEE), history)
+        return {
+            tomorrow.isoformat(): {
+                CONF_PRICE_PER_M3: summary["estimated_variable_price"],
+                CONF_ANNUAL_FEE: fee,
+            },
+            **(history or {}),
+        }
 
     @property
     def finance_summary(self) -> dict:
@@ -156,7 +237,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         if self._finance_day != today:
             self._finance_summary = self._finances.summary(
                 today, self.data.daily_volumes, options.get(CONF_PRICE_PER_M3),
-                options.get(CONF_ANNUAL_FEE, 0), options.get(CONF_TARIFFS),
+                options.get(CONF_ANNUAL_FEE), options.get(CONF_TARIFFS),
+                automatic=options.get(CONF_AUTO_PRICE) is True,
             )
             self._finance_day = today
         return self._finance_summary
@@ -167,21 +249,21 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         for resource, parse in (
             ("invoices", finance.invoices), ("periods", finance.periods), ("plan", finance.plan),
         ):
-            if self.entry.options.get(CONF_FINANCES) is not True or self._retry_at > monotonic():
+            if self.entry.options.get(CONF_FINANCES) is not True or self._backoff.retry_at > monotonic():
                 break
             try:
                 async with asyncio.timeout(8):
                     setattr(snapshot, resource, parse(await self._client.finance(resource)))
+            except (VerificationRequired, InvalidCredentials) as exc:
+                raise ConfigEntryAuthFailed(str(exc)) from None
             except ApiError as exc:
                 if exc.retry_after is not None:
-                    self._retry_at = monotonic() + exc.retry_after
+                    self._backoff.defer(self.hass, self.entry.entry_id, exc.retry_after)
                     break
-            except InvalidCredentials:
-                break
             except (TimeoutError, ValueError):
                 continue
         self._finances = snapshot
-        self.invalidate_finance_summary()
+        self._finance_fetch_day = dt_util.now().date()
 
     @property
     def next_sync(self) -> datetime | None:
@@ -193,7 +275,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             or self.update_interval is None
         ):
             return None
-        return self.last_update_success_time + self.update_interval
+        return self._next_poll
 
     async def async_update_costs(self, contract_start: date) -> None:
         """Recalculate from cached daily volumes, including after a tariff edit."""
@@ -217,22 +299,66 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                 _LOGGER.warning("Import des coûts Veolia impossible, nouvel essai à la prochaine synchronisation")
 
     async def _async_update_data(self) -> MeterData:
-        # Manual refreshes also need to respect the server's cooldown.
-        remaining = self._retry_at - monotonic()
+        if self._blocked:
+            raise ConfigEntryAuthFailed("Réauthentification Veolia requise")
+        remaining = self._backoff.retry_at - monotonic()
         if remaining > 0:
-            raise UpdateFailed("Nouvel essai Veolia différé", retry_after=max(1, remaining))
+            raise UpdateFailed("Nouvel essai Veolia différé", retry_after=ceil(remaining) + 1)
+        self._polling = True
         try:
             data = await self._fetch_meter()
-            if self.finances_enabled:
+            if (
+                self.finances_enabled and self.entry.options.get(CONF_FINANCES) is True
+                and (self._manual or self._finance_fetch_day != dt_util.now().date())
+                and self._backoff.retry_at <= monotonic()
+            ):
                 await self._fetch_finances()
-        except Exception as exc:
-            if isinstance(exc, UpdateFailed) and exc.retry_after is not None:
-                self._retry_at = monotonic() + exc.retry_after
-            self.consecutive_failures += 1
-            self.last_failure = type(exc).__name__
+            elif self._finance_fetch_day != dt_util.now().date():
+                # A rate limit on an earlier endpoint may have skipped this day's plan.
+                self._finances = finance.Finances()
+            # Even when the plan is cached, new daily readings affect comparisons.
+            self.invalidate_finance_summary()
+        except ConfigEntryAuthFailed:
+            self._blocked = True
+            self._auth_report = self.auth_report()
+            if self._client.auth.pending:
+                sessions.offer(
+                    self.hass, self.entry.unique_id, self.entry.data, self._client.take_auth(),
+                    reauth_id=self.entry.entry_id,
+                )
+            self._client.clear_credentials()
+            self._backoff.failures += 1
+            self.last_failure = "ConfigEntryAuthFailed"
             raise
-        self.consecutive_failures = 0
+        except (UpdateFailed, TimeoutError) as exc:
+            self._backoff.failures += 1
+            self.last_failure = type(exc).__name__
+            delay = retry_delay(
+                self.consecutive_failures, getattr(exc, "retry_after", None), self.entry.entry_id
+            )
+            self._backoff.defer(self.hass, self.entry.entry_id, delay)
+            raise UpdateFailed("Synchronisation Veolia différée", retry_after=delay + 1) from None
+        finally:
+            self._polling = False
+            self._manual_after = monotonic() + MANUAL_COOLDOWN
+        self._backoff.success(self.hass, self.entry.entry_id)
+        self._set_delay()
         return data
+
+    def auth_report(self) -> dict:
+        """Allowlisted booleans and challenge type, never raw provider fields."""
+        if self._blocked and self._auth_report:
+            return self._auth_report
+        auth = self._client.auth
+        return {
+            "challenge_type": auth.challenge_type,
+            "challenge_completed": auth.verified,
+            "subsequent_challenge": auth.challenged_again,
+            "refresh_available": bool(auth.refresh),
+            "refresh_succeeded": auth.refreshed,
+            "device_metadata_received": auth.device_offered,
+            "reauth_required": self._blocked,
+        }
 
     async def _fetch_meter(self) -> MeterData:
         client = self._client
@@ -259,6 +385,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
 
         daily = []
         months = {}
+        sweep = self._manual or self._correction_day != today
         with _api_errors():
             async with asyncio.timeout(90):
                 monthly = await client.consumption(today.year)
@@ -266,7 +393,10 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                     month = month_start(today, offset)
                     if month < month_start(start):
                         break
-                    if month >= month_start(refresh) or month not in self._months:
+                    if (
+                        month not in self._months or month == month_start(today)
+                        or (sweep and month >= month_start(refresh))
+                    ):
                         months[month] = await client.consumption(month.year, month.month)
                     else:
                         months[month] = self._months[month]
@@ -274,13 +404,18 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
 
         # Optional comparative data must never block the current meter import.
         if first_day.year < today.year:
-            if self._prior_months is None or self._prior_months[0] != today:
+            if (
+                self._prior_months is None or self._prior_months[0].year != today.year
+                or (today - self._prior_months[0]).days >= 7
+            ):
                 try:
                     async with asyncio.timeout(10):
                         prior = await client.consumption(today.year - 1)
-                except (ApiError, InvalidCredentials, TimeoutError) as exc:
+                except (VerificationRequired, InvalidCredentials) as exc:
+                    raise ConfigEntryAuthFailed(str(exc)) from None
+                except (ApiError, TimeoutError) as exc:
                     if isinstance(exc, ApiError) and exc.retry_after is not None:
-                        self._retry_at = monotonic() + exc.retry_after
+                        self._backoff.defer(self.hass, self.entry.entry_id, exc.retry_after)
                     prior = (self._prior_months[1] if self._prior_months and
                              self._prior_months[0].year == today.year else [])
                 self._prior_months = (today, prior)
@@ -293,6 +428,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         if data.reading_date is None and data.index_date is None:
             raise UpdateFailed("Aucun relevé journalier communiqué par Veolia")
         self._months = months
+        self._correction_day = today
         if migrating:
             if not volumes:
                 raise UpdateFailed("Migration en attente de volumes journaliers")

@@ -22,6 +22,11 @@
         "description": "Vérifie le portail sélectionné avant de te connecter. Si plusieurs abonnements sont disponibles, choisis celui à ajouter.",
         "data": {"portal": "Espace client", "email": "Adresse e-mail", "password": "Mot de passe"}
       },
+      "mfa_code": {
+        "title": "Vérifier ta connexion",
+        "description": "Portail : {portal}. Saisis uniquement le code de cette connexion. Consulte tes e-mails (y compris les indésirables), tes SMS ou ton application d’authentification. Le code n’est pas enregistré. Si la session a expiré, reconnecte-toi.",
+        "data": {"code": "Code de vérification"}
+      },
       "subscription": {
         "title": "Choisir un abonnement",
         "description": "Répète l’ajout de l’intégration pour chaque compteur.",
@@ -43,9 +48,14 @@
       "lookup_failed": "Annuaire indisponible. Réessaie ou laisse le champ vide pour choisir manuellement.",
       "no_commune": "Aucune commune trouvée avec un portail pris en charge. Précise ta recherche ou laisse le champ vide pour choisir manuellement.",
       "invalid_auth": "Veolia a refusé la connexion. Vérifie le portail sélectionné et tes identifiants.",
-      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie le portail et les demandes de vérification en attente. Les codes supplémentaires ne sont pas pris en charge."
+      "invalid_code": "Code incorrect. Vérifie les chiffres du code de cette connexion.",
+      "expired": "Vérification expirée ou interrompue. Reconnecte-toi pour ouvrir une nouvelle session.",
+      "unsupported_verification": "Cette méthode de vérification est indisponible. Consulte ton espace client.",
+      "rate_limited": "Veolia limite les tentatives de connexion. Patiente avant de réessayer.",
+      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie le portail et les demandes de vérification en attente."
     },
     "abort": {
+      "already_in_progress": "Une autre connexion est en cours.",
       "invalid_portal": "Portail inconnu ou abonnement incohérent. Vérifie la configuration.",
       "already_configured": "Cet abonnement est déjà configuré.",
       "unique_id_mismatch": "Ce compte ne correspond pas à l’abonnement configuré.",
@@ -68,8 +78,11 @@
       },
       "finances": {
         "title": "Factures et mensualisation",
-        "description": "Pour cet abonnement, importe les montants, dates, volumes facturés et échéances dans Home Assistant. Les utilisateurs ayant accès aux entités et à la carte pourront les consulter. Recorder peut conserver leur historique, même après désactivation. Modifier ce choix recharge cet abonnement.",
-        "data": {"finances": "Activer les finances pour cet abonnement"}
+        "description": "Les montants, dates, volumes et échéances seront visibles par les utilisateurs ayant accès aux entités ou à la carte. Recorder peut conserver leur historique après désactivation. Activer ou désactiver les finances recharge ce compteur. Le tarif automatique utilise dès demain le prix estimé hors abonnement, même si le rapprochement de la facture est estimé. Renseigne le tarif de base et l’abonnement annuel (0 si aucun). En cas de doute, le tarif manuel reste utilisé.",
+        "data": {
+          "finances": "Activer les finances pour cet abonnement",
+          "auto_forecast_price": "Utiliser le tarif automatique pour les prévisions uniquement"
+        }
       },
       "alerts": {
         "title": "Alertes de consommation différées",
@@ -106,7 +119,7 @@
       },
       "settings": {
         "title": "Synchronisation et tarif de base",
-        "description": "L’alerte s’active si le retard du dernier relevé dépasse le seuil. Changer la fréquence déclenche une actualisation. Les tarifs sont facultatifs : indique le prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’à la dernière journée de consommation incluse.",
+        "description": "24 h recommandées : les relevés sont journaliers. Les finances sont consultées automatiquement au plus une fois par jour local tant que l’entrée reste chargée. Changer la fréquence reprogramme les synchronisations. L’alerte s’active au-delà du retard indiqué. Tarif facultatif : prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’à la dernière journée de consommation incluse.",
         "data": {
           "interval_hours": "Intervalle de synchronisation",
           "delay_limit": "Alerte au-delà de ce nombre de jours",
@@ -148,6 +161,85 @@
       "billed_previous_year": {"name": "Volume facturé année précédente"},
       "billed_volume_delta": {"name": "Écart relevés moins volume facturé"},
       "invoice_price": {"name": "Prix moyen facturé TTC"},
+      "estimated_invoice_price": {"name": "Prix moyen TTC estimé, abonnement inclus"},
+      "estimated_variable_price": {"name": "Prix TTC estimé hors abonnement"},
+      "billed_price_year": {
+        "name": "Prix moyen TTC des périodes terminées cette année",
+        "state_attributes": {
+          "reliability": {"name": "Fiabilité", "state": {"confirmed": "Confirmé", "estimated": "Estimé", "global_estimate": "Estimation globale", "unavailable": "Indisponible"}},
+          "invoices": {"name": "Factures émises dans l’année"},
+          "periods": {"name": "Périodes comptabilisées"},
+          "estimated_periods": {"name": "Dont rapprochements estimés"},
+          "reason": {
+            "name": "Motif",
+            "state": {
+              "no_data": "Aucune période disponible",
+              "unmatched": "Facture ou période sans correspondance",
+              "ambiguous": "Correspondances multiples ou périodes qui se chevauchent",
+              "invalid_dates": "Dates incohérentes ou futures",
+              "non_positive": "Avoir, montant nul ou volume nul"
+            }
+          }
+        }
+      },
+      "billed_price_previous_year": {
+        "name": "Prix moyen TTC des périodes terminées l’année précédente",
+        "state_attributes": {
+          "reliability": {"name": "Fiabilité", "state": {"confirmed": "Confirmé", "estimated": "Estimé", "global_estimate": "Estimation globale", "unavailable": "Indisponible"}},
+          "invoices": {"name": "Factures émises dans l’année"},
+          "periods": {"name": "Périodes comptabilisées"},
+          "estimated_periods": {"name": "Dont rapprochements estimés"},
+          "reason": {
+            "name": "Motif",
+            "state": {
+              "no_data": "Aucune période disponible",
+              "unmatched": "Facture ou période sans correspondance",
+              "ambiguous": "Correspondances multiples ou périodes qui se chevauchent",
+              "invalid_dates": "Dates incohérentes ou futures",
+              "non_positive": "Avoir, montant nul ou volume nul"
+            }
+          }
+        }
+      },
+      "billed_price_change": {
+        "name": "Évolution annuelle du prix moyen TTC",
+        "state_attributes": {
+          "reliability": {"name": "Fiabilité", "state": {"confirmed": "Confirmée", "estimated": "Estimée", "global_estimate": "Estimation globale", "unavailable": "Indisponible"}},
+          "reason": {"name": "Motif", "state": {
+            "missing_average": "Une moyenne annuelle manque",
+            "missing_totals": "Totaux annuels manquants ou inutilisables",
+            "different_periods": "Périodes incomplètes ou non comparables"
+          }}
+        }
+      },
+      "price_match": {
+        "name": "Fiabilité du prix facturé",
+        "state": {
+          "confirmed": "Confirmé par les dates de facturation",
+          "estimated": "Estimé selon la date d’émission",
+          "no_period": "Période manquante ou incomplète",
+          "no_volume": "Volume facturé nul",
+          "no_invoice": "Facture indisponible",
+          "ambiguous": "Plusieurs rapprochements possibles",
+          "conflict": "Dates incompatibles",
+          "credit": "Avoir ou montant nul",
+          "outside_window": "Émission hors du délai de sept jours"
+        }
+      },
+      "forecast_price_source": {
+        "name": "Tarif des prévisions à partir de demain",
+        "state": {
+          "manual": "Tarif manuel",
+          "no_base": "Tarif de base manquant",
+          "no_match": "Tarif manuel : facture non rapprochée",
+          "missing_fee": "Tarif manuel : abonnement annuel à renseigner",
+          "invalid_rate": "Tarif manuel : prix hors abonnement inexploitable",
+          "stale": "Tarif manuel : période trop ancienne",
+          "dated": "Tarif manuel : changement de tarif daté",
+          "confirmed_bill": "Automatique : facture rapprochée par dates",
+          "estimated_bill": "Automatique : rapprochement estimé"
+        }
+      },
       "invoice_delta": {"name": "Écart facture moins estimation"},
       "usual_payment": {"name": "Mensualité habituelle"},
       "next_payment": {"name": "Prochain prélèvement prévu"},

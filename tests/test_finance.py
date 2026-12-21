@@ -25,6 +25,308 @@ def bill(day, amount, **kwargs):
 
 
 class FinanceTests(unittest.TestCase):
+    def test_issue_delay_without_dates_is_not_a_confirmed_price(self):
+        periods = finance.periods([{
+            "date_facturation_precedente": "2025-01-01", "date_facturation": "2025-02-01",
+            "volume_facture_eau": {"m3": 10},
+        }])
+        for day in ("01", "04", "08"):
+            invoices = finance.invoices([bill(f"2025-02-{day}", 71)])
+            data = finance.Finances(invoices=invoices, periods=periods)
+            result = data.summary(date(2025, 2, 10), {}, 2, 365)
+            self.assertEqual(result["price_match"], "estimated")
+            self.assertEqual(result["estimated_invoice_price"], Decimal("7.10"))
+            self.assertEqual(result["estimated_variable_price"], 4)
+            self.assertEqual(result["forecast_price_source"], "manual")
+            self.assertEqual(result["billed_price_year"], Decimal("7.10"))
+            self.assertEqual(result["billed_price_year_attributes"], {
+                "reliability": "estimated", "periods": 1, "estimated_periods": 1,
+            })
+            for key in ("invoice_price", "invoice_delta", "billed_volume_delta"):
+                self.assertNotIn(key, result)
+
+    def test_unreliable_matches_do_not_supply_a_rate(self):
+        period = {"date_facturation_precedente": "2025-01-01", "date_facturation": "2025-02-01"}
+        cases = [
+            ("no_invoice", []),
+            ("outside_window", [bill("2025-02-09", 50)]),
+            ("outside_window", [bill("2025-01-31", 50)]),
+            ("conflict", [bill("2025-02-04", 50, date_facturation="2025-01-31")]),
+            ("conflict", [bill("2025-02-04", 50, date_facturation_precedente="2025-01-02")]),
+            ("credit", [bill("2025-02-04", -1, **period)]),
+            ("credit", [bill("2025-02-04", 0)]),
+            ("ambiguous", [bill("2025-02-02", 50), bill("2025-02-04", 60)]),
+            ("ambiguous", [bill("2025-02-02", 50, **period), bill("2025-02-04", -5)]),
+            ("ambiguous", [bill("2025-02-02", -5), bill("2025-02-04", 50, **period)]),
+            ("ambiguous", [bill("2025-02-02", 50, **period), bill("2025-02-04", 60, **period)]),
+        ]
+        periods = finance.periods([{**period, "volume_facture_eau": {"m3": 10}}])
+        for reason, rows in cases:
+            with self.subTest(reason=reason, rows=rows):
+                data = finance.Finances(invoices=finance.invoices(rows), periods=periods)
+                result = data.summary(date(2025, 3, 1), {}, 2, 0, automatic=True)
+                self.assertEqual(result["price_match"], reason)
+                self.assertEqual(result["forecast_price_source"], "no_match")
+                if reason in ("outside_window", "conflict"):
+                    self.assertEqual(result["billed_price_year"], 5)
+                    self.assertEqual(result["billed_price_year_attributes"]["reliability"], "global_estimate")
+                else:
+                    self.assertNotIn("billed_price_year", result)
+                    self.assertEqual(result["billed_price_year_attributes"]["reliability"], "unavailable")
+                for key in ("invoice_price", "estimated_invoice_price", "estimated_variable_price"):
+                    self.assertNotIn(key, result)
+
+    def test_zero_volume_incomplete_or_competing_period(self):
+        data = finance.Finances(invoices=finance.invoices([bill("2025-02-04", 40)]))
+        latest = {"date_facturation": "2025-02-01", "volume_facture_eau": {"m3": 10}}
+        complete = dict(latest, date_facturation_precedente="2025-01-30")
+        for expected, periods in [
+            ("no_period", [latest]),
+            ("no_volume", [dict(complete, volume_facture_eau={"m3": 0})]),
+            ("ambiguous", [dict(latest, date_facturation="2025-01-30"), complete]),
+        ]:
+            data.periods = finance.periods(periods)
+            result = data.summary(date(2025, 2, 6), {}, 1, 0, automatic=True)
+            self.assertEqual(result["price_match"], expected)
+            self.assertEqual(result["forecast_price_source"], "no_match")
+
+    def test_fixed_fee_boundaries_and_new_year_invoice(self):
+        bounds = {"date_facturation_precedente": "2024-12-29", "date_facturation": "2024-12-31"}
+        data = finance.Finances(
+            periods=finance.periods([{**bounds, "volume_facture_eau": {"m3": 2}}]),
+            invoices=finance.invoices([bill("2025-01-03", 11, **bounds)]),
+        )
+        history = {"2024-12-30": {"annual_fee": 732, "price_per_m3": 3}}
+        result = data.summary(date(2025, 1, 5), {}, 1, 366, history, automatic=True)
+        self.assertEqual(result["invoice_price"], Decimal("5.5"))
+        self.assertEqual(result["price_match"], "confirmed")
+        self.assertEqual(result["estimated_variable_price"], 4)
+        self.assertEqual(result["forecast_price_source"], "dated")
+        self.assertEqual(result["billed_price_previous_year"], Decimal("5.5"))
+        self.assertNotIn("billed_price_year", result)
+        self.assertNotIn("estimated_invoice_price", result)
+        self.assertNotIn("invoice_delta", result)
+        for source, today, price, fee in [
+            ("no_base", date(2025, 1, 4), None, 0),
+            ("missing_fee", date(2025, 1, 4), 2, None),
+            ("invalid_rate", date(2025, 1, 4), 2, 3660),
+            ("confirmed_bill", date(2025, 1, 4), 2, 0),
+            ("stale", date(2026, 1, 4), 2, 0),
+        ]:
+            result = data.summary(today, {}, price, fee, automatic=True)
+            self.assertEqual(result["forecast_price_source"], source)
+
+    def test_annual_average_is_weighted_and_change_requires_matching_coverage(self):
+        bills, periods = [], []
+        for year in (2024, 2025):
+            for month, volume, amount in [(1, 1, 2), (2, 3, 18 if year == 2025 else 14)]:
+                bounds = {"date_facturation_precedente": f"{year}-0{month}-01",
+                          "date_facturation": f"{year}-0{month + 1}-01"}
+                bills.append(bill(f"{year}-0{month + 1}-04", amount, **bounds))
+                periods.append({**bounds, "volume_facture_eau": {"m3": volume}})
+
+        def summary(documents, readings):
+            return finance.Finances(
+                invoices=finance.invoices(documents), periods=finance.periods(readings)
+            ).summary(date(2025, 4, 1), {})
+
+        result = summary(bills, periods)
+        self.assertEqual(result["billed_price_year"], 5)
+        self.assertEqual(result["billed_price_previous_year"], 4)
+        self.assertEqual(result["billed_price_change"], 25)
+        self.assertEqual(result["billed_price_change_attributes"]["reliability"], "confirmed")
+        self.assertEqual(result["billed_price_year_attributes"]["reliability"], "confirmed")
+        self.assertNotIn("billed_price_change", summary(bills[:-1], periods[:-1]))
+        partial = summary(bills[:-1], periods)
+        self.assertEqual(partial["billed_price_year"], Decimal("0.5"))
+        self.assertEqual(partial["billed_price_year_attributes"], {
+            "reliability": "global_estimate", "reason": "unmatched", "periods": 2, "invoices": 1,
+        })
+        self.assertEqual(partial["billed_price_change_attributes"]["reliability"], "global_estimate")
+        for rows in (bills + [bill("2025-03-05", -1)], bills + [
+                dict(bills[-1], montant_facture_ttc=10)]):
+            result = summary(rows, periods)
+            self.assertNotIn("billed_price_year", result)
+            self.assertNotIn("billed_price_change", result)
+            self.assertEqual(result["billed_price_previous_year"], 4)
+
+    def test_calendar_fallback_only_for_unmatched_year_and_not_for_forecasts(self):
+        periods = finance.periods([
+            {"date_facturation_precedente": "2024-01-01", "date_facturation": "2024-11-30",
+             "volume_facture_eau": {"m3": 5}},
+            {"date_facturation_precedente": "2024-11-30", "date_facturation": "2025-06-01",
+             "volume_facture_eau": {"m3": 1}},
+            {"date_facturation_precedente": "2025-06-01", "date_facturation": "2025-12-01",
+             "volume_facture_eau": {"m3": 3}},
+        ])
+        first = bill("2024-12-15", 20, cle_document="demo-a")
+        invoices = finance.invoices([
+            first, first, dict(first, code_document="REMINDER", montant_facture_ttc=1000),
+            bill("2025-06-04", 2), bill("2025-12-04", 18),
+        ])
+        data = finance.Finances(invoices, periods)
+        result = data.summary(date(2025, 12, 21), {}, 3, 0, automatic=True)
+        self.assertEqual(result["billed_price_previous_year"], 4)
+        self.assertEqual(result["billed_price_previous_year_attributes"]["reliability"], "global_estimate")
+        self.assertEqual(result["billed_price_year"], 5)
+        self.assertEqual(result["billed_price_year_attributes"]["reliability"], "estimated")
+        self.assertEqual(result["billed_price_change"], 25)
+        self.assertEqual(result["billed_price_change_attributes"], {"reliability": "global_estimate"})
+        self.assertEqual(result["estimated_variable_price"], 6)
+        self.assertEqual(result["forecast_price_source"], "estimated_bill")
+
+    def test_global_change_uses_same_calendar_basis_across_new_year(self):
+        periods = finance.periods([
+            {"date_facturation_precedente": "2024-01-01", "date_facturation": "2024-06-01",
+             "volume_facture_eau": {"m3": 2}},
+            {"date_facturation_precedente": "2024-06-01", "date_facturation": "2024-12-31",
+             "volume_facture_eau": {"m3": 3}},
+            {"date_facturation_precedente": "2024-12-31", "date_facturation": "2025-06-01",
+             "volume_facture_eau": {"m3": 6}},
+        ])
+        docs = [bill("2024-06-03", 10), bill("2025-01-03", 12), bill("2025-06-20", 18)]
+        result = finance.Finances(finance.invoices(docs), periods).summary(date(2025, 7, 1), {})
+        self.assertEqual(result["billed_price_previous_year"], Decimal("4.4"))
+        self.assertEqual(result["billed_price_year"], 5)
+        # Comparison: (12 + 18) / 6 vs 10 / 5. January's 12 is counted only once.
+        self.assertEqual(result["billed_price_change"], 150)
+        self.assertEqual(result["billed_price_change_attributes"]["reliability"], "global_estimate")
+        result = finance.Finances(finance.invoices(docs[1:]), periods[1:]).summary(date(2025, 7, 1), {})
+        self.assertEqual(result["billed_price_previous_year"], 4)
+        self.assertNotIn("billed_price_change", result)
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "missing_totals")
+
+    def test_aggregate_never_overrides_ambiguity_or_nonpositive_data(self):
+        periods = finance.periods([{
+            "date_facturation_precedente": "2025-01-01", "date_facturation": "2025-02-01",
+            "volume_facture_eau": {"m3": 10},
+        }])
+        for rows in (
+            [bill("2025-02-03", 30), bill("2025-02-04", 31), bill("2025-02-22", 5)],
+            [bill("2025-02-03", 30), bill("2025-02-22", -2)],
+            [bill("2025-02-22", 30), bill("2025-02-23", 0)],
+            [bill("2025-03-10", 30)],
+            [bill("2025-02-22", 30, date_facturation="2025-04-01")],
+        ):
+            result = finance.Finances(finance.invoices(rows), periods).summary(date(2025, 3, 1), {})
+            self.assertNotIn("billed_price_year", result)
+            self.assertEqual(result["billed_price_year_attributes"]["reliability"], "unavailable")
+
+    def test_both_aggregate_estimates_use_unrounded_numbers(self):
+        data = finance.Finances(
+            finance.invoices([bill("2024-04-30", 1), bill("2025-04-30", 1)]),
+            finance.periods([
+                {"date_facturation": "2024-04-01", "volume_facture_eau": {"m3": 3}},
+                {"date_facturation": "2025-04-01", "volume_facture_eau": {"m3": 6}},
+            ]),
+        )
+        result = data.summary(date(2025, 5, 1), {}, 2, 0, automatic=True)
+        self.assertEqual(result["billed_price_year"], Decimal("0.1667"))
+        self.assertEqual(result["billed_price_previous_year"], Decimal("0.3333"))
+        self.assertEqual(result["billed_price_change"], -50)
+        self.assertEqual(result["forecast_price_source"], "no_match")
+        self.assertNotIn("estimated_variable_price", result)
+
+    def test_january_issue_counts_once_in_december_and_mixed_prices_are_weighted(self):
+        periods = finance.periods([
+            {"date_facturation_precedente": start, "date_facturation": end,
+             "volume_facture_eau": {"m3": volume}}
+            for start, end, volume in [
+                ("2024-07-01", "2024-12-31", 3), ("2025-01-01", "2025-07-01", 1),
+                ("2025-07-01", "2025-12-01", 3),
+            ]
+        ])
+        invoices = finance.invoices([
+            bill("2025-01-03", 12),
+            bill("2025-07-27", 2, date_facturation_precedente="2025-01-01", date_facturation="2025-07-01"),
+            bill("2025-12-04", 18, date_facturation="2025-12-01"),
+        ])
+        result = finance.Finances(invoices, periods).summary(date(2025, 12, 21), {})
+        self.assertEqual(result["billed_price_previous_year"], 4)
+        self.assertEqual(result["billed_price_year"], 5)
+        self.assertEqual(result["billed_price_year_attributes"], {
+            "reliability": "estimated", "periods": 2, "estimated_periods": 1,
+        })
+        self.assertEqual(result["invoiced_year"], 32)
+        self.assertNotIn("billed_price_change", result)
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "different_periods")
+
+    def test_single_invoice_cannot_price_two_periods_across_new_year(self):
+        data = finance.Finances(
+            periods=finance.periods([
+                {"date_facturation_precedente": "2024-09-01", "date_facturation": "2024-12-31",
+                 "volume_facture_eau": {"m3": 3}},
+                {"date_facturation_precedente": "2024-12-31", "date_facturation": "2025-01-02",
+                 "volume_facture_eau": {"m3": 1}},
+            ]),
+            invoices=finance.invoices([bill("2025-01-03", 12)]),
+        )
+        result = data.summary(date(2025, 1, 10), {})
+        for key in ("billed_price_previous_year", "billed_price_year"):
+            self.assertNotIn(key, result)
+            self.assertEqual(result[f"{key}_attributes"]["reason"], "ambiguous")
+        self.assertEqual(result["billed_price_change_attributes"]["reason"], "missing_average")
+
+    def test_annual_change_distinguishes_shifted_dates_and_estimated_matches(self):
+        for start, end, exact, expected in [
+            ("2025-01-10", "2025-06-10", False, "estimated"),
+            ("2025-01-10", "2025-06-10", True, "confirmed"),
+            ("2025-01-17", "2025-06-17", True, "estimated"),
+            ("2025-01-18", "2025-06-18", True, "unavailable"),
+            ("2025-01-03", "2025-06-17", True, "unavailable"),
+        ]:
+            with self.subTest(start=start, end=end, exact=exact):
+                old = {"date_facturation_precedente": "2024-01-10", "date_facturation": "2024-06-10"}
+                new = {"date_facturation_precedente": start, "date_facturation": end}
+                data = finance.Finances(
+                    periods=finance.periods([{**bounds, "volume_facture_eau": {"m3": 3}}
+                                             for bounds in (old, new)]),
+                    invoices=finance.invoices([
+                        bill("2024-06-13", 12, **old),
+                        bill("2025-06-21", 15, **new) if exact else bill("2025-06-13", 15),
+                    ]),
+                )
+                result = data.summary(date(2025, 7, 1), {})
+                self.assertEqual(result["billed_price_change_attributes"]["reliability"], expected)
+                if expected == "unavailable":
+                    self.assertNotIn("billed_price_change", result)
+                else:
+                    self.assertEqual(result["billed_price_change"], 25)
+
+    def test_leap_day_shift_and_missing_start(self):
+        data = finance.Finances(invoices=finance.invoices([
+            bill("2024-03-03", 10), bill("2025-03-03", 15),
+        ]))
+        for start in ("2024-01-01", None):
+            data.periods = finance.periods([
+                {"date_facturation_precedente": start, "date_facturation": "2024-02-29",
+                 "volume_facture_eau": {"m3": 5}},
+                {"date_facturation_precedente": "2025-01-01", "date_facturation": "2025-02-28",
+                 "volume_facture_eau": {"m3": 5}},
+            ])
+            result = data.summary(date(2025, 3, 5), {})
+            self.assertEqual(result["billed_price_previous_year"], 2)
+            self.assertEqual(result["billed_price_year"], 3)
+            if start:
+                self.assertEqual(result["billed_price_change"], 50)
+                self.assertEqual(result["billed_price_change_attributes"]["reliability"], "estimated")
+            else:
+                self.assertNotIn("billed_price_change", result)
+
+    def test_cross_year_overlap_blocks_price_even_with_an_exact_document(self):
+        bounds = {"date_facturation_precedente": "2024-12-01", "date_facturation": "2025-02-01"}
+        data = finance.Finances(
+            periods=finance.periods([
+                {"date_facturation": "2024-12-15", "volume_facture_eau": {"m3": 5}},
+                {**bounds, "volume_facture_eau": {"m3": 8}},
+            ]),
+            invoices=finance.invoices([bill("2025-02-02", 40, **bounds)]),
+        )
+        result = data.summary(date(2025, 2, 4), {}, 3, 0, automatic=True)
+        self.assertEqual(result["price_match"], "ambiguous")
+        self.assertNotIn("billed_price_year", result)
+        self.assertNotIn("estimated_variable_price", result)
+
     def test_calendar_is_not_payment_evidence(self):
         rows = [
             payment("2025-03-05", "25,09"), payment("2025-01-05", 25.10, "paid"),
