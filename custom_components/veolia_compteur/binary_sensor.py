@@ -25,6 +25,35 @@ async def async_setup_entry(
         ReadingOverdue(entry), ConsistencyProblem(entry),
         *(UsageAlert(entry, key) for key in ("high_usage", "suspected_leak", "away_usage")),
     ])
+    if entry.runtime_data.finances_enabled:
+        async_add_entities([PlanActive(entry)])
+
+
+class PlanActive(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
+    """Whether the current schedule has an upcoming instalment."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "plan_active"
+    _attr_icon = "mdi:calendar-month"
+
+    def __init__(self, entry: VeoliaEntry) -> None:
+        super().__init__(entry.runtime_data)
+        self._attr_unique_id = f"{entry.unique_id}_plan_active"
+        self._attr_device_info = self.coordinator.device_info
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_time_change(self.hass, self._midnight, hour=0, minute=0, second=0)
+        )
+
+    @callback
+    def _midnight(self, now: datetime) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.finance_summary.get("plan_active")
 
 
 class UsageAlert(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):

@@ -96,6 +96,39 @@ def client(*responses):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_reads_are_scoped_and_never_fetch_documents(self):
+        meter = client(*login(), Response(200, [{"cle_document": "not-a-path"}]),
+                       Response(204), Response(204))
+        await meter.connect("demo")
+        await meter.finance("invoices")
+        self.assertEqual(await meter.finance("periods"), [])
+        self.assertEqual(await meter.finance("plan"), {"prelevements_echeancier": []})
+        self.assertEqual([(m, url.removeprefix(api.VEOLIA_URL))
+                          for m, url, _ in meter.session.calls[3:]], [
+            ("GET", "/documents-archive/abonnement/demo/factures"),
+            ("GET", "/consommations/facturation/demo"),
+            ("GET", "/abonnements/demo/facturation/mensualisation/plan"),
+        ])
+
+    async def test_finance_shares_consumption_reconnect_limit(self):
+        meter = client(*login(), Response(401), *login(), Response(200, []), Response(401))
+        await meter.connect("demo")
+        await meter.consumption(2025)
+        with self.assertRaises(api.ApiError):
+            await meter.finance("plan")
+        self.assertEqual(sum(m == "POST" for m, _, _ in meter.session.calls), 2)
+
+    async def test_finance_rejects_contract_change_and_respects_retry(self):
+        meter = client(*login(), Response(401), *login("another"))
+        await meter.connect("demo")
+        with self.assertRaises(api.ApiError):
+            await meter.finance("invoices")
+        meter = client(*login(), Response(429, retry="420"))
+        await meter.connect("demo")
+        with self.assertRaises(api.ApiError) as caught:
+            await meter.finance("periods")
+        self.assertEqual(caught.exception.retry_after, 420)
+
     async def test_only_confirmed_credentials_require_user_action(self):
         for error in (
             {"__type": "UserNotFoundException"},

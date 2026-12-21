@@ -42,9 +42,15 @@
         "menu_options": {
           "settings": "Synchronization and base tariff",
           "alerts": "High usage, leaks and vacation",
+          "finances": "Invoices and instalments",
           "add": "Add a dated tariff",
           "history": "View or edit tariff history"
         }
+      },
+      "finances": {
+        "title": "Invoices and instalments",
+        "description": "Import amounts, dates, billed volumes and the payment schedule for this subscription. Users with access to the entities and card can view them. Recorder may retain their history even after disabling this option. Changing this setting reloads this subscription.",
+        "data": {"finances": "Enable finances for this subscription"}
       },
       "alerts": {
         "title": "Delayed consumption alerts",
@@ -103,6 +109,7 @@
       "refresh": {"name": "Refresh readings"}
     },
     "binary_sensor": {
+      "plan_active": {"name": "Plan with upcoming instalments"},
       "high_usage": {"name": "High consumption"},
       "suspected_leak": {"name": "Suspected leak"},
       "away_usage": {"name": "High consumption during vacation"},
@@ -110,6 +117,31 @@
       "reading_overdue": {"name": "Reading overdue"}
     },
     "sensor": {
+      "invoice_amount": {"name": "Last invoice including tax"},
+      "invoice_date": {"name": "Last invoice date"},
+      "invoiced_year": {"name": "Amount invoiced this year"},
+      "invoiced_previous_year": {"name": "Amount invoiced last year"},
+      "billed_volume": {"name": "Last billed volume"},
+      "billed_index": {"name": "Last billed index"},
+      "billed_start": {"name": "Billing period start"},
+      "billed_end": {"name": "Billing period end"},
+      "billed_year": {"name": "Volume billed this year"},
+      "billed_previous_year": {"name": "Volume billed last year"},
+      "billed_volume_delta": {"name": "Readings minus billed volume"},
+      "invoice_price": {"name": "Average billed price including tax"},
+      "invoice_delta": {"name": "Invoice minus estimate"},
+      "usual_payment": {"name": "Usual instalment"},
+      "next_payment": {"name": "Next scheduled payment"},
+      "next_payment_date": {"name": "Next payment date"},
+      "last_payment": {"name": "Last confirmed payment"},
+      "last_payment_date": {"name": "Last confirmed payment date"},
+      "plan_total": {"name": "Payment plan total"},
+      "plan_paid": {"name": "Confirmed payments total"},
+      "plan_future": {"name": "Upcoming payments total"},
+      "plan_count": {"name": "Instalment count"},
+      "future_count": {"name": "Upcoming instalments"},
+      "plan_progress": {"name": "Payment progress"},
+      "plan_end": {"name": "Payment plan end"},
       "previous_day": {"name": "Consumption the day before the last reading"},
       "previous_month": {"name": "Previous month consumption"},
       "previous_year": {"name": "Previous year consumption"},

@@ -1,6 +1,7 @@
 """Display the last published water readings and current calendar totals."""
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -38,6 +39,39 @@ ADVANCED_UNITS = {
     "average_weekend": "L/j",
     "average_month": "m³",
 }
+
+FINANCE_UNITS = {
+    **dict.fromkeys((
+        "invoice_amount", "invoiced_year", "invoiced_previous_year", "invoice_delta",
+        "usual_payment", "next_payment", "last_payment", "plan_total", "plan_paid", "plan_future",
+    ), "EUR"),
+    **dict.fromkeys((
+        "billed_volume", "billed_index", "billed_year", "billed_previous_year", "billed_volume_delta",
+    ), "m³"),
+    "invoice_price": "EUR/m³",
+    "plan_progress": PERCENTAGE,
+    "plan_count": None,
+    "future_count": None,
+}
+FINANCE_SENSORS = (
+    *(
+        SensorEntityDescription(
+            key=key, translation_key=key, device_class=SensorDeviceClass.DATE,
+        )
+        for key in ("invoice_date", "billed_start", "billed_end", "next_payment_date",
+                    "last_payment_date", "plan_end")
+    ),
+    *(
+        SensorEntityDescription(
+            key=key, translation_key=key, native_unit_of_measurement=unit,
+            device_class=SensorDeviceClass.MONETARY if unit == "EUR" else None,
+            suggested_display_precision={"EUR": 2, "m³": 3, "EUR/m³": 4, "%": 2}.get(unit),
+            icon="mdi:receipt-text-outline" if unit == "EUR" else "mdi:calendar-check-outline",
+        )
+        for key, unit in FINANCE_UNITS.items()
+    ),
+)
+FINANCE_KEYS = frozenset(description.key for description in FINANCE_SENSORS)
 
 AUDIT_UNITS = {
     "month_delta": "L",
@@ -177,6 +211,8 @@ async def async_setup_entry(
 ) -> None:
     """Group all readings under one device for this subscription."""
     async_add_entities(VeoliaSensor(entry, description) for description in SENSORS)
+    if entry.runtime_data.finances_enabled:
+        async_add_entities(VeoliaSensor(entry, description) for description in FINANCE_SENSORS)
 
 
 class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
@@ -199,7 +235,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""
         await super().async_added_to_hass()
-        if self.entity_description.key in ("reading_delay", "water_price"):
+        if self._source_key in ("reading_delay", "water_price") or self._source_key in FINANCE_KEYS:
             self.async_on_remove(
                 async_track_time_change(
                     self.hass, self._midnight, hour=0, minute=0, second=0
@@ -212,8 +248,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         self.async_write_ha_state()
 
     @property
-    def native_value(self) -> float | date | datetime | str | None:
+    def native_value(self) -> float | Decimal | date | datetime | str | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._source_key in FINANCE_KEYS:
+            return self.coordinator.finance_summary.get(self._source_key)
         if self.entity_description.key in ADVANCED_UNITS:
             return self.coordinator.data.advanced.get(self._source_key, (None, None))[0]
         if self._source_key.startswith("forecast_"):
@@ -255,6 +293,12 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, object] | None:
         """Distinguish Veolia's date from the time Home Assistant polled."""
+        if self._source_key in FINANCE_KEYS:
+            if self._source_key == "plan_total" and self.available:
+                schedule = self.coordinator.finance_summary.get("schedule")
+                if schedule is not None:
+                    return {"schedule": schedule}
+            return None
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data

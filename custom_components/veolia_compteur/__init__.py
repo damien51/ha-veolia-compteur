@@ -5,7 +5,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN
+from .const import CONF_FINANCES, DOMAIN
 from .coordinator import VeoliaCoordinator
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -37,11 +37,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
 async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> None:
     """Apply local options immediately; reschedule only when the interval changes."""
     coordinator = entry.runtime_data
+    if coordinator.finances_enabled != (entry.options.get(CONF_FINANCES) is True):
+        # Add/remove the financial platforms' entities only for this meter.
+        await hass.config_entries.async_reload(entry.entry_id)
+        return
     interval = coordinator.configured_interval(entry)
     if coordinator.update_interval != interval:
         coordinator.update_interval = interval
         await coordinator.async_request_refresh()
     else:
+        coordinator.invalidate_finance_summary()
         coordinator.async_update_listeners()
         await coordinator.async_update_costs(coordinator.data.contract_start)
 

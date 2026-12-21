@@ -1,3 +1,10 @@
+# Veolia Compteur v1.15.0 — Factures et mensualisation
+
+- Activation volontaire par abonnement : 25 capteurs et un capteur binaire supplémentaires. Les 55 entités de base conservent leurs identifiants.
+- Factures TTC, périodes et volumes facturés, totaux annuels disponibles et comparaisons sous conditions de correspondance.
+- Échéancier filtré, prochaine échéance et paiements confirmés. Recalcul des échéances à minuit local, sans requête réseau.
+- Trois lectures facultatives via le client intégré, avec le même contrôle du contrat, la même limite de reconnexion et le même délai en cas de limitation.
+
 # Veolia Compteur v1.14.0 — Client indépendant et sessions isolées
 
 - Le client intégré remplace `veolia-api`. Il utilise `aiohttp`, déjà fourni par Home Assistant.

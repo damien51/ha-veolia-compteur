@@ -19,6 +19,7 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     DateSelector,
     NumberSelector,
     NumberSelectorConfig,
@@ -35,6 +36,7 @@ from homeassistant.helpers.update_coordinator import UpdateFailed
 from .const import (
     CONF_ANNUAL_FEE,
     CONF_DELAY_LIMIT,
+    CONF_FINANCES,
     CONF_INTERVAL_HOURS,
     CONF_PRICE_PER_M3,
     CONF_TARIFFS,
@@ -152,12 +154,28 @@ class VeoliaOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         options = self.config_entry.options
-        menu = ["settings", "alerts"]
+        menu = ["settings", "alerts", "finances"]
         if options.get(CONF_PRICE_PER_M3) is not None:
             menu.append("add")
             if options.get(CONF_TARIFFS):
                 menu.append("history")
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    async def async_step_finances(self, user_input=None):
+        """Financial data is opt-in for each subscription."""
+        options = self.config_entry.options
+        if user_input is not None:
+            return self.async_create_entry(
+                title="", data={**options, CONF_FINANCES: user_input[CONF_FINANCES] is True}
+            )
+        return self.async_show_form(
+            step_id="finances",
+            data_schema=probatio.Schema({
+                probatio.Required(
+                    CONF_FINANCES, default=options.get(CONF_FINANCES, False)
+                ): BooleanSelector(),
+            }),
+        )
 
     async def async_step_alerts(self, user_input=None):
         errors = {}

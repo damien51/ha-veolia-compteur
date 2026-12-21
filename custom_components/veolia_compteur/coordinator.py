@@ -1,4 +1,4 @@
-"""Poll only the consumption routes of the national Veolia customer portal."""
+"""Poll meter readings and, by explicit opt-in, financial metadata."""
 
 import asyncio
 from collections.abc import Iterator, Mapping
@@ -18,10 +18,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import finance
 from .api import ApiError, InvalidCredentials, SubscriptionClient
 from .api import ChooseSubscription as ChooseSubscription  # Re-export for config_flow.
 from .const import (
     CONF_ANNUAL_FEE,
+    CONF_FINANCES,
     CONF_INTERVAL_HOURS,
     CONF_PRICE_PER_M3,
     CONF_TARIFFS,
@@ -98,6 +100,10 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._prior_months: tuple[date, list[dict]] | None = None
         self._cost_lock = asyncio.Lock()
         self._retry_at = 0.0
+        self.finances_enabled = entry.options.get(CONF_FINANCES) is True
+        self._finances = finance.Finances()
+        self._finance_day: date | None = None
+        self._finance_summary: dict = {}
         self.consecutive_failures = 0
         self.last_failure = None
         self.device_info = DeviceInfo(
@@ -111,6 +117,48 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         """Keep the original six-hour cadence for existing installations."""
         hours = entry.options.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
         return timedelta(hours=int(hours))
+
+    def invalidate_finance_summary(self) -> None:
+        """Recompute on the next state read after a sync or a tariff edit."""
+        self._finance_day = None
+        self._finance_summary = {}
+
+    @property
+    def finance_summary(self) -> dict:
+        """Share a calendar-day snapshot, including at the local New Year."""
+        options = self.entry.options
+        if not self.finances_enabled or options.get(CONF_FINANCES) is not True:
+            return {}
+        today = dt_util.now().date()
+        if self._finance_day != today:
+            self._finance_summary = self._finances.summary(
+                today, self.data.daily_volumes, options.get(CONF_PRICE_PER_M3),
+                options.get(CONF_ANNUAL_FEE, 0), options.get(CONF_TARIFFS),
+            )
+            self._finance_day = today
+        return self._finance_summary
+
+    async def _fetch_finances(self) -> None:
+        """Independent optional reads. Never retain a raw document or a stale plan."""
+        snapshot = finance.Finances()
+        for resource, parse in (
+            ("invoices", finance.invoices), ("periods", finance.periods), ("plan", finance.plan),
+        ):
+            if self.entry.options.get(CONF_FINANCES) is not True or self._retry_at > monotonic():
+                break
+            try:
+                async with asyncio.timeout(8):
+                    setattr(snapshot, resource, parse(await self._client.finance(resource)))
+            except ApiError as exc:
+                if exc.retry_after is not None:
+                    self._retry_at = monotonic() + exc.retry_after
+                    break
+            except InvalidCredentials:
+                break
+            except (TimeoutError, ValueError):
+                continue
+        self._finances = snapshot
+        self.invalidate_finance_summary()
 
     @property
     def next_sync(self) -> datetime | None:
@@ -152,6 +200,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             raise UpdateFailed("Nouvel essai Veolia différé", retry_after=max(1, remaining))
         try:
             data = await self._fetch_meter()
+            if self.finances_enabled:
+                await self._fetch_finances()
         except Exception as exc:
             if isinstance(exc, UpdateFailed) and exc.retry_after is not None:
                 self._retry_at = monotonic() + exc.retry_after

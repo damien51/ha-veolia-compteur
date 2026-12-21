@@ -9,7 +9,7 @@ import json
 from math import ceil
 import re
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from aiohttp import ClientError, ClientResponse, ClientSession
@@ -187,7 +187,8 @@ class SubscriptionClient:
         self._expiry_timer = asyncio.get_running_loop().call_later(remaining, self._invalidate)
 
     async def _get_json(
-        self, path: str, params: Mapping[str, str] | None = None, *, archive: bool = False
+        self, path: str, params: Mapping[str, str] | None = None, *, archive: bool = False,
+        optional: bool = False,
     ):
         if not self._access or monotonic() >= self._expires:
             raise _ExpiredSession
@@ -195,6 +196,8 @@ class SubscriptionClient:
             f"{VEOLIA_URL}/{path}", params=params, allow_redirects=False, ssl=True,
             headers={"Authorization": f"Bearer {self._access}"},
         ) as response:
+            if optional and response.status == 204:
+                return {"prelevements_echeancier": []} if path.endswith("/mensualisation/plan") else []
             if params is not None and (
                 response.status == 204 or (archive and response.status == 404)
             ):
@@ -269,10 +272,30 @@ class SubscriptionClient:
         }
         if month is not None:
             params["mois"] = str(month)
+        rows = await self._protected_read(path, params, archive=month is not None)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ApiError("Format des relevés Veolia inattendu")
+        return rows
+
+    async def finance(self, resource: Literal["invoices", "periods", "plan"]) -> Any:
+        """Fetch only metadata, billed readings or the schedule for this contract."""
+        key = quote(self.account_data.id_abonnement, safe="")
+        paths = {
+            "invoices": f"documents-archive/abonnement/{key}/factures",
+            "periods": f"consommations/facturation/{key}",
+            "plan": f"abonnements/{key}/facturation/mensualisation/plan",
+        }
+        return await self._protected_read(paths[resource], optional=True)
+
+    async def _protected_read(
+        self, path: str, params: Mapping[str, str] | None = None, *,
+        archive: bool = False, optional: bool = False,
+    ) -> Any:
+        """Share the single reconnect budget across all reads in a sync."""
+        account = self.account_data
         while True:
             try:
-                rows = await self._get_json(path, params, archive=month is not None)
-                break
+                return await self._get_json(path, params, archive=archive, optional=optional)
             except _ExpiredSession:
                 self._contract = None
                 self._allow_reconnect()
@@ -282,6 +305,3 @@ class SubscriptionClient:
                 self._contract = account
             except (ClientError, TimeoutError, OSError, ValueError):
                 raise ApiError("Téléchargement des relevés Veolia impossible") from None
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ApiError("Format des relevés Veolia inattendu")
-        return rows

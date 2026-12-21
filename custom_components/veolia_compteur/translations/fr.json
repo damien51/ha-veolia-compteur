@@ -42,9 +42,15 @@
         "menu_options": {
           "settings": "Synchronisation et tarif de base",
           "alerts": "Surconsommation, fuite et vacances",
+          "finances": "Factures et mensualisation",
           "add": "Ajouter un tarif daté",
           "history": "Consulter ou modifier l’historique"
         }
+      },
+      "finances": {
+        "title": "Factures et mensualisation",
+        "description": "Pour cet abonnement, importe les montants, dates, volumes facturés et échéances dans Home Assistant. Les utilisateurs ayant accès aux entités et à la carte pourront les consulter. Recorder peut conserver leur historique, même après désactivation. Modifier ce choix recharge cet abonnement.",
+        "data": {"finances": "Activer les finances pour cet abonnement"}
       },
       "alerts": {
         "title": "Alertes de consommation différées",
@@ -103,6 +109,7 @@
       "refresh": {"name": "Actualiser les relevés"}
     },
     "binary_sensor": {
+      "plan_active": {"name": "Mensualisation avec échéances à venir"},
       "high_usage": {"name": "Surconsommation"},
       "suspected_leak": {"name": "Suspicion de fuite"},
       "away_usage": {"name": "Surconsommation pendant les vacances"},
@@ -110,6 +117,31 @@
       "reading_overdue": {"name": "Retard excessif"}
     },
     "sensor": {
+      "invoice_amount": {"name": "Dernière facture TTC"},
+      "invoice_date": {"name": "Date de la dernière facture"},
+      "invoiced_year": {"name": "Montant facturé cette année"},
+      "invoiced_previous_year": {"name": "Montant facturé année précédente"},
+      "billed_volume": {"name": "Dernier volume facturé"},
+      "billed_index": {"name": "Dernier index facturé"},
+      "billed_start": {"name": "Début de période facturée"},
+      "billed_end": {"name": "Fin de période facturée"},
+      "billed_year": {"name": "Volume facturé cette année"},
+      "billed_previous_year": {"name": "Volume facturé année précédente"},
+      "billed_volume_delta": {"name": "Écart relevés moins volume facturé"},
+      "invoice_price": {"name": "Prix moyen facturé TTC"},
+      "invoice_delta": {"name": "Écart facture moins estimation"},
+      "usual_payment": {"name": "Mensualité habituelle"},
+      "next_payment": {"name": "Prochain prélèvement prévu"},
+      "next_payment_date": {"name": "Date du prochain prélèvement"},
+      "last_payment": {"name": "Dernier prélèvement payé"},
+      "last_payment_date": {"name": "Date du dernier prélèvement payé"},
+      "plan_total": {"name": "Total des mensualités"},
+      "plan_paid": {"name": "Total payé confirmé"},
+      "plan_future": {"name": "Total des échéances à venir"},
+      "plan_count": {"name": "Nombre de mensualités"},
+      "future_count": {"name": "Mensualités à venir"},
+      "plan_progress": {"name": "Progression des paiements"},
+      "plan_end": {"name": "Fin des mensualités"},
       "previous_day": {"name": "Consommation de la veille du dernier relevé"},
       "previous_month": {"name": "Consommation du mois précédent"},
       "previous_year": {"name": "Consommation de l’année précédente"},

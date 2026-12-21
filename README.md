@@ -42,7 +42,7 @@ Utilisez **Reconfigurer** pour changer les identifiants du même abonnement. Si 
 
 Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 4 et 5.
 
-## Les 55 entités
+## Les 55 entités de base
 
 | Groupe | Informations |
 | --- | --- |
@@ -95,6 +95,28 @@ Une synchronisation réussie indique que Home Assistant a récupéré les donné
 Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.
 
 La semaine commence le lundi. Tant que le premier relevé de la semaine suivante n’est pas publié, la semaine affichée reste celle du dernier relevé. Les évolutions comparent uniquement les jours présents dans les deux périodes. Si le volume de référence est nul ou absent, le pourcentage reste inconnu. Les moyennes incluent les relevés à zéro et excluent les jours sans relevé ; l’attribut `jours_comptabilises` indique le nombre de valeurs disponibles.
+
+## Factures et mensualisation (option, v1.15.0)
+
+Dans **Paramètres → Appareils et services → Veolia Compteur → Configurer → Factures et mensualisation**, activez les finances pour le compteur choisi. Le changement recharge cet abonnement. L’option est désactivée par défaut, y compris lors d’une mise à jour. Tant qu’elle est désactivée, aucune des trois lectures supplémentaires n’est effectuée.
+
+L’option ajoute **25 capteurs et un capteur binaire**. Home Assistant peut enregistrer leurs valeurs et attributs dans Recorder. Les utilisateurs ayant accès aux entités peuvent consulter les dates et les montants. La désactivation arrête l’import, sans effacer l’historique déjà enregistré. Aucun PDF ni lien de téléchargement n’est importé.
+
+| Groupe | Informations |
+| --- | --- |
+| Factures d’eau | Montant TTC et date de la dernière facture, montants de cette année et de l’année précédente |
+| Volumes facturés | Dernier volume, index et dates de période, volumes de cette année et de l’année précédente |
+| Comparaisons | Relevés moins volume facturé (m³), prix moyen TTC (€/m³), facture moins estimation (€) |
+| Mensualités | Échéances à venir (oui/non), montant habituel, dates et montants de la prochaine échéance et du dernier paiement confirmé |
+| Échéancier | Nombre et montant total des échéances, nombre et montant à venir, total payé confirmé, progression financière et date de fin |
+
+Les montants annuels regroupent les factures d’eau disponibles (`CFAEAU`) par **année d’émission** ; les volumes sont regroupés par **année de fin de période**, sans prorata. Les archives peuvent être partielles. Une facture n’est pas un paiement et son solde ne sert pas à déduire un impayé. Si plusieurs factures ont la même dernière date, le montant de la dernière reste inconnu.
+
+Le calcul des écarts de volume exige tous les relevés journaliers de la période, du jour de l’index initial inclus au jour de l’index final exclu. Seule une facture unique donnant explicitement ces deux mêmes dates permet le rapprochement financier. À défaut, le prix moyen et l’écart en euros restent inconnus. Le prix moyen inclut les parts fixes et ne remplace jamais le tarif saisi. L’écart en euros nécessite aussi des relevés complets et un tarif ; il tient compte des tarifs datés et du prorata de l’abonnement.
+
+Le capteur **Total des mensualités** expose l’attribut `schedule` (date, montant et état normalisé). Seul `paid` confirme un paiement. Une échéance non confirmée datée d’aujourd’hui ou plus tard est classée à venir ; une date passée ne prouve ni le paiement ni le rejet. Les annulations, rejets et échecs reconnus sont exclus des totaux. La progression divise les paiements confirmés par le total de l’échéancier. Chaque montant est additionné au centime ; la mensualité habituelle est le montant le plus fréquent, uniquement s’il est unique.
+
+Une absence de plan signalée par Veolia est distincte d’une erreur de lecture. En cas d’indisponibilité d’une source financière, ses données restent inconnues sans bloquer l’import des consommations. La [carte Veolia Compteur](https://github.com/damien51/ha-veolia-compteur-card) à partir de la v1.1.0 propose alors un onglet **Finances** pour les abonnements activés.
 
 ## Tableau de bord Énergie
 
