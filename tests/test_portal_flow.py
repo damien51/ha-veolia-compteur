@@ -238,6 +238,34 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["price_per_m3"], 2)
             self.entry.options = data
 
+    async def test_calendar_states_expire_locally_at_midnight_without_losing_daily_reading(self):
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        self.entry.options = {"price_per_m3": 4}
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        by_key = {entity.entity_description.key: entity for entity in entities}
+        for month in (6, 12):
+            now = datetime(2026, month, 30 if month == 6 else 31, 23, 59, tzinfo=UTC)
+            coordinator.dt_util.now.return_value = now
+            day = now.date()
+            meter.data, _ = coordinator.parse_readings(
+                [{"date_releve": day.isoformat(), "consommation": {"litre": 500}}],
+                [{"annee": 2026, "mois": month, "consommation": {"m3": 0.5}}],
+                day, day, contract_start=day,
+            )
+            self.assertEqual(by_key["yearly"].extra_state_attributes, {
+                "mois_reference": day.isoformat()[:7], "mois_manquants": [],
+            })
+            self.assertEqual(by_key["monthly"].native_value, 0.5)
+            self.assertEqual(by_key["monthly_cost"].native_value, 2)
+            coordinator.dt_util.now.return_value = now + timedelta(minutes=1)
+            for key in ("monthly", "monthly_cost", "monthly_change", "forecast_month", "forecast_month_cost",
+                        "yearly", "yearly_cost", "forecast_year", "year_delta"):
+                self.assertIsNone(by_key[key].native_value, key)
+            self.assertEqual(by_key["daily"].native_value, 500)
+            self.assertEqual(by_key["weekly"].native_value, 0.5)
+            self.transport.return_value.get.assert_not_called()
+
     async def test_schedule_is_live_only_and_hidden_when_disabled(self):
         schedule = [{"date": "2026-04-15", "amount": 42.5, "status": "upcoming"}]
         self.entry.options = {"finances": True}

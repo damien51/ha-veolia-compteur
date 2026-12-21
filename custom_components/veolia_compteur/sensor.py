@@ -24,6 +24,14 @@ from .models import DailyAverage, PeriodChange, WeekSummary, tariff_on
 
 PARALLEL_UPDATES = 0
 
+# "daily" and "weekly" are tied to the last reading, not the current month.
+YEAR_KEYS = frozenset({"previous_year", "min_day", "max_day", "average_year"})
+CALENDAR_KEYS = YEAR_KEYS | {
+    "monthly", "yearly", "monthly_change", "year_change", "previous_month",
+    "month_delta", "year_delta", "year_percent", "average_month", "min_month", "max_month",
+}
+
+
 ADVANCED_UNITS = {
     "previous_day": "L",
     "previous_month": "m³",
@@ -241,6 +249,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         super().__init__(entry.runtime_data)
         self.entity_description = description
         self._source_key = description.key.removesuffix("_cost")
+        self._calendar_bound = self._source_key in CALENDAR_KEYS or self._source_key.startswith("forecast_")
         self._attr_unique_id = f"{entry.unique_id}_{description.key}"
         self._attr_device_info = self.coordinator.device_info
 
@@ -254,12 +263,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         return super().available
 
     async def async_added_to_hass(self) -> None:
-        """Refresh the delay at local midnight even if Veolia has no new data."""
+        """Apply local date changes even if Veolia has no new data."""
         await super().async_added_to_hass()
         if (self._source_key in ("reading_delay", "water_price") or self._source_key in FINANCE_KEYS
-                or self.entity_description.key in (
-                    "forecast_month_cost", "forecast_year_cost", "forecast_average_cost",
-                )):
+                or self._calendar_bound):
             self.async_on_remove(
                 async_track_time_change(
                     self.hass, self._midnight, hour=0, minute=0, second=0
@@ -268,12 +275,25 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
 
     @callback
     def _midnight(self, now: datetime) -> None:
-        """Recalculate the age locally without fetching the account."""
-        self.async_write_ha_state()
+        """Expire calendar values and update time-sensitive prices without network I/O."""
+        daily_price = self._source_key.startswith("forecast_") and self.entity_description.key.endswith("_cost")
+        if not self._calendar_bound or daily_price or now.day == 1:
+            self.async_write_ha_state()
+
+    def _stale_period(self) -> bool:
+        if not self._calendar_bound:
+            return False
+        reference = self.coordinator.data.billing_month
+        today = dt_util.now().date()
+        if self._source_key in YEAR_KEYS:
+            return reference.year != today.year
+        return reference != today.replace(day=1)
 
     @property
     def native_value(self) -> float | Decimal | date | datetime | str | None:
         """Expose a numeric value or date, preserving unknowns."""
+        if self._stale_period():
+            return None
         if self._source_key in FINANCE_KEYS:
             return self.coordinator.finance_summary.get(self._source_key)
         if self.entity_description.key in ADVANCED_UNITS:
@@ -328,6 +348,13 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self._source_key in ("last_sync", "next_sync", "water_price"):
             return None
         data = self.coordinator.data
+        if self._source_key in ("monthly", "yearly"):
+            attrs = {"mois_reference": data.billing_month.isoformat()[:7]}
+            if self._source_key == "yearly":
+                attrs["mois_manquants"] = list(data.missing_months)
+            return attrs
+        if self._stale_period():
+            return None
         if self._source_key in ADVANCED_UNITS:
             return data.advanced.get(self._source_key, (None, None))[1]
         if self._source_key.startswith("forecast_"):

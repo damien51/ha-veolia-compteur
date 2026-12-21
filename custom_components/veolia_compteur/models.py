@@ -265,7 +265,7 @@ class MeterData:
     average_7d: DailyAverage | None
     average_30d: DailyAverage | None
     audit: dict[str, Any]
-    year_totals_complete: bool
+    missing_months: tuple[int, ...]
     daily_volumes: dict[date, float]
     month_totals: dict[int, float]
     advanced: dict
@@ -340,7 +340,7 @@ class MeterData:
             result["forecast_daily_average"] = round(float(rate * 1000), 2)
             project("month", month_first, month_end, self.monthly, rate)
 
-        if self.yearly is not None and self.year_totals_complete:
+        if self.yearly is not None:
             avg = self.average_30d
             if day == year_end:
                 project("year", year_start, year_end, self.yearly, Decimal(0))
@@ -437,7 +437,7 @@ def restore_dates(recorded: dict[date, tuple[float, float]]) -> dict[date, tuple
     return {day + timedelta(days=1): row for day, row in recorded.items()}
 
 
-def _audit(today, start, totals, volumes, indexes, flags, conflicts, published):
+def _audit(today, start, totals, volumes, indexes, flags, conflicts, published, missing_months):
     """Reconcile the current calendar year through the latest daily volume."""
     one = timedelta(days=1)
     first = max(start, date(today.year, 1, 1))
@@ -479,7 +479,9 @@ def _audit(today, start, totals, volumes, indexes, flags, conflicts, published):
     expected = set(range(first.month, today.month + 1))
     annual = round(sum(deltas.values()), 6) if expected == deltas.keys() == totals.keys() else None
     reference = sum(totals.values()) * 1000
-    issue = bool(missing or conflicts or any(deltas.values()))
+    # Do not signal a missing current month until its first reading arrives.
+    missing_total = any(m < today.month or (last and last >= month_start(today)) for m in missing_months)
+    issue = bool(missing_total or missing or conflicts or any(deltas.values()))
     latest = max(indexes, default=None)
     code = flags.get(latest)
     return {
@@ -531,6 +533,7 @@ def parse_readings(
                 conflicts.add(reading_day)
             volumes[reading_day] = volume
 
+    first_month = max(contract_start, today.replace(month=1, day=1)).month
     totals: dict[int, float] = {}
     prior: dict[int, float] = {}
     for row in monthly:
@@ -542,7 +545,7 @@ def parse_readings(
             if (value := _volume(row, "consommation", "m3")) is not None:
                 prior[month] = value
             continue
-        if year != today.year or not 1 <= month <= today.month:
+        if year != today.year or not first_month <= month <= today.month:
             continue
         if (value := _volume(row, "consommation", "m3")) is not None:
             totals[month] = value
@@ -555,7 +558,8 @@ def parse_readings(
         if start <= day <= today
     }
     published.update(volumes)
-    audit = _audit(today, start, totals, volumes, indexes, flags, conflicts, published)
+    missing_months = tuple(m for m in range(first_month, today.month + 1) if m not in totals)
+    audit = _audit(today, start, totals, volumes, indexes, flags, conflicts, published, missing_months)
     latest = max(published, default=None)
     last_volume_reading = latest if volumes else None
     weekly = previous_week = None
@@ -576,18 +580,17 @@ def parse_readings(
         weekly_change = _period_change(
             history, latest, monday, monday - timedelta(weeks=1)
         )
-        monthly_change = _period_change(
-            history, latest, month_start(latest), previous_month
-        )
+        if month_start(latest) == month_start(today):
+            monthly_change = _period_change(
+                history, latest, month_start(latest), previous_month
+            )
         average_7d = _daily_average(history, latest, 7)
         average_30d = _daily_average(history, latest, 30)
     return MeterData(
         advanced=advanced_statistics(published, last_volume_reading, today, contract_start, totals, prior),
         daily_volumes=published,
         month_totals=totals,
-        year_totals_complete=totals.keys() == set(range(
-            max(contract_start, date(today.year, 1, 1)).month, today.month + 1
-        )),
+        missing_months=missing_months,
         audit=audit,
         contract_start=contract_start,
         billing_month=month_start(today),
@@ -598,7 +601,7 @@ def parse_readings(
         weekly=weekly,
         previous_week=previous_week,
         monthly=totals.get(today.month),
-        yearly=round(sum(totals.values()), 6) if totals else None,
+        yearly=round(sum(totals.values()), 6) if totals and not missing_months else None,
         weekly_change=weekly_change,
         monthly_change=monthly_change,
         average_7d=average_7d,

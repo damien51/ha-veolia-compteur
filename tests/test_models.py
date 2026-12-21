@@ -268,6 +268,50 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(data.audit["consistency_problem"])
 
 
+class CalendarTotalTests(unittest.TestCase):
+    def test_missing_february_blocks_annual_cost_and_recovers_on_publication(self):
+        start, today = date(2026, 1, 1), date(2026, 3, 4)
+        readings = [row((start + timedelta(days=i)).isoformat(), 100, i / 10) for i in range(63)]
+        totals = [{"annee": 2026, "mois": i, "consommation": {"m3": value}}
+                  for i, value in [(1, 3.1), (3, 0.4)]]
+        data, _ = models.parse_readings(readings, totals, start, today, contract_start=start)
+        self.assertEqual(sum(data.daily_volumes.values()), 6300)
+        self.assertEqual(data.missing_months, (2,))
+        self.assertIsNone(data.yearly)
+        self.assertTrue(data.audit["consistency_problem"])
+        self.assertEqual(data.monthly, 0.4)
+        self.assertIsNone(data.estimated_cost("yearly", 4, 0))
+        self.assertIsNone(data.estimated_cost("yearly", 4, 0, TariffTests.history))
+        self.assertNotIn("forecast_year", data.forecasts(4, 0))
+        totals.append({"annee": 2026, "mois": 2, "consommation": {"m3": 2.8}})
+        data, _ = models.parse_readings(readings, totals, start, today, contract_start=start)
+        self.assertEqual(data.missing_months, ())
+        self.assertFalse(data.audit["consistency_problem"])
+        self.assertEqual(data.yearly, 6.3)
+        self.assertEqual(data.estimated_cost("yearly", 4, 0), 25.2)
+        self.assertIn("forecast_year", data.forecasts(4, 0))
+
+    def test_zero_and_precontract_totals(self):
+        start = date(2026, 2, 28)
+        totals = [{"annee": 2026, "mois": i, "consommation": {"m3": v}}
+                  for i, v in [(1, 7), (2, 0)]]
+        data, _ = models.parse_readings([row(start, 0, 10)], totals, start, start, contract_start=start)
+        self.assertEqual(data.yearly, 0)
+        self.assertEqual(data.estimated_cost("yearly", 4, 365), 1)
+        self.assertEqual(data.missing_months, ())
+
+    def test_new_month_without_first_reading_is_pending_not_an_anomaly(self):
+        start = date(2026, 1, 31)
+        totals = [{"annee": 2026, "mois": 1, "consommation": {"m3": 1}}]
+        data, _ = models.parse_readings([row(start, 1000, 10)], totals, start,
+                                        date(2026, 2, 1), contract_start=start)
+        self.assertEqual(data.missing_months, (2,))
+        self.assertIsNone(data.audit["consistency_problem"])
+        self.assertIsNone(data.monthly_change)
+        self.assertIsNone(data.yearly)
+        self.assertEqual(data.daily, 1000)
+
+
 class ReadingTests(unittest.TestCase):
     def setUp(self):
         self.start = date(2024, 12, 1)

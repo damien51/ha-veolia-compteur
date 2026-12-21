@@ -1,4 +1,7 @@
-# En développement — Confidentialité
+# En développement — Relevés et confidentialité
+
+- Un cumul annuel incomplet ne fournit plus de volume, de coût ou de prévision. Le capteur annuel précise les mois manquants.
+- Au changement de mois, les capteurs de cumul attendent les nouvelles données sans requête supplémentaire à Veolia.
 
 - Le capteur Vacances conserve son état, son seuil et le nombre de jours en dépassement. Ses attributs de date sont retirés. Vérifiez les automatisations qui les utilisent.
 - L’échéancier détaillé reste accessible en direct. L’intégration demande son exclusion des nouveaux enregistrements de Recorder.
