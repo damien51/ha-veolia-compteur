@@ -1,3 +1,7 @@
+# Veolia Compteur v1.15.1 — Factures en double
+
+- Si deux factures ont les mêmes dates et le même montant et qu’une référence manque, les montants restent inconnus quel que soit l’ordre des documents. Deux références distinctes restent comptabilisées séparément.
+
 # Veolia Compteur v1.15.0 — Factures et mensualisation
 
 - Activation volontaire par abonnement : 25 capteurs et un capteur binaire supplémentaires. Les 55 entités de base conservent leurs identifiants.

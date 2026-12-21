@@ -75,6 +75,23 @@ class FinanceTests(unittest.TestCase):
         self.assertNotIn("plan_paid", summary)
         self.assertEqual(data.summary(date(2026, 1, 1), {})["invoiced_previous_year"], 18)
 
+    def test_ambiguous_duplicates_are_rejected_in_either_order(self):
+        anonymous = bill("2025-03-01", 30)
+        identified = dict(anonymous, cle_document="demo-a")
+        for rows in ([anonymous, identified], [identified, anonymous], [anonymous, anonymous]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                finance.invoices(rows)
+
+    def test_distinct_references_can_share_invoice_details(self):
+        first = bill("2025-03-01", 30, cle_document="demo-a")
+        second = dict(first, cle_document="demo-b")
+        bills = finance.invoices([first, second, first])
+        summary = finance.Finances(invoices=bills).summary(date(2025, 3, 5), {})
+        self.assertEqual(summary["invoiced_year"], 60)
+        self.assertNotIn("invoice_amount", summary)
+        with self.assertRaises(ValueError):
+            finance.invoices([first, dict(first, montant_facture_ttc=31)])
+
     def test_compare_only_with_matching_bounds_and_complete_days(self):
         today = date(2025, 2, 1)
         bounds = {"date_facturation_precedente": "2025-01-01", "date_facturation": "2025-01-03"}

@@ -67,6 +67,7 @@ class Instalment:
 def invoices(data) -> tuple[Invoice, ...]:
     """Keep actual water invoices only. Discard temporary deduplication keys."""
     seen = {}
+    identified: dict[Invoice, bool] = {}
     result = []
     for row in _rows(data):
         if row.get("code_document") != "CFAEAU":
@@ -78,14 +79,17 @@ def invoices(data) -> tuple[Invoice, ...]:
             _day(row["date_facturation"]) if row.get("date_facturation") else None,
         )
         key = row.get("cle_document")
-        if isinstance(key, str) and key:
+        has_key = isinstance(key, str) and bool(key.strip())
+        # Equal details are distinguishable only if both documents have a key.
+        if item in identified and not (identified[item] and has_key):
+            raise ValueError
+        identified[item] = has_key
+        if has_key:
             if key in seen:
                 if seen[key] != item:
                     raise ValueError
                 continue
             seen[key] = item
-        elif item in result:
-            raise ValueError  # An ambiguous duplicate must not inflate the total.
         result.append(item)
     return tuple(sorted(result, key=lambda item: item.issued))
 
