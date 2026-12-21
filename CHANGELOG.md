@@ -1,3 +1,9 @@
+# En développement — Confidentialité
+
+- Le capteur Vacances conserve son état, son seuil et le nombre de jours en dépassement. Ses attributs de date sont retirés. Vérifiez les automatisations qui les utilisent.
+- L’échéancier détaillé reste accessible en direct. L’intégration demande son exclusion des nouveaux enregistrements de Recorder.
+- Les objets de relevés et de statistiques omettent leurs valeurs dans leur représentation de débogage.
+
 # Veolia Compteur v1.17.1 — Correctifs de configuration, finances et relevés
 
 - **Tarifs (options)** : effacer le prix au m³ ou l’abonnement annuel dans les paramètres supprime bien le tarif de base enregistré, et l’édition d’un tarif daté redirige proprement vers le menu si la date ou le tarif de base manque.

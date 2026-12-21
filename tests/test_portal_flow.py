@@ -238,6 +238,23 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["price_per_m3"], 2)
             self.entry.options = data
 
+    async def test_schedule_is_live_only_and_hidden_when_disabled(self):
+        schedule = [{"date": "2026-04-15", "amount": 42.5, "status": "upcoming"}]
+        self.entry.options = {"finances": True}
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        meter._finance_day = coordinator.dt_util.now.return_value.date()
+        meter._finance_summary = {"schedule": schedule}
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        total = next(item for item in entities if item.entity_description.key == "plan_total")
+        self.assertIn("schedule", total._unrecorded_attributes)
+        self.assertEqual(total.extra_state_attributes, {"schedule": schedule})
+        meter.last_update_success = False
+        self.assertIsNone(total.extra_state_attributes)
+        meter.last_update_success = True
+        self.entry.options = {"finances": False}
+        self.assertIsNone(total.extra_state_attributes)
+
     async def test_automatic_price_only_affects_tomorrow_until_next_manual_tariff(self):
         history = {"2025-02-21": {"price_per_m3": 6, "annual_fee": 730}}
         opts = {"finances": True, "price_per_m3": 2, "annual_fee": 365, "tariff_history": history}

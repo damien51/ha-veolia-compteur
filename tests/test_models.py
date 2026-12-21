@@ -18,6 +18,15 @@ def row(day, litres, index):
 
 
 class AdvancedTests(unittest.TestCase):
+    def test_reading_debug_output_omits_personal_data(self):
+        day = date(2026, 1, 1)
+        data, _ = models.parse_readings(
+            [row(day.isoformat(), 54321, 98765)], [], day, day, contract_start=day,
+        )
+        for item in (data, data.weekly, data.average_7d, data.weekly_change):
+            self.assertIsNotNone(item)
+            self.assertNotRegex(repr(item), r"2026|54321|98765|54\.321")
+
     def test_completed_months_and_calendar_days(self):
         readings = [row("2025-03-01", 0, 10), row("2025-03-02", 200, 10),
                     row("2025-03-03", 300, 10.2)]
@@ -96,6 +105,17 @@ class AlertTests(unittest.TestCase):
         self.assertTrue(self.alerts()["suspected_leak"])
         del self.volumes[self.end - timedelta(days=1)]
         self.assertIsNone(self.alerts()["suspected_leak"])
+
+    def test_vacation_dates_stay_private_before_during_and_after(self):
+        options = {"away_start": "2025-02-08", "away_end": "2025-02-09"}
+        for day, expected, count in [(None, None, None), (7, None, None), (8, True, 1), (10, True, 2)]:
+            latest = date(2025, 2, day) if day else None
+            state, attrs = models.usage_alerts(self.volumes, latest, options)["away_usage"]
+            self.assertIs(state, expected)
+            public = {"seuil_l": 20}
+            if count is not None:
+                public["jours_depassement"] = count
+            self.assertEqual(attrs, public)
 
     def test_delayed_vacation_and_incomplete_history(self):
         self.volumes = {self.end - timedelta(days=1): 25, self.end: 0}

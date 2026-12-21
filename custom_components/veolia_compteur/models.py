@@ -8,7 +8,7 @@ from math import isfinite
 from typing import Any
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class WeekSummary:
     """One Monday-to-Sunday period, including only published readings."""
 
@@ -33,7 +33,7 @@ def _week_summary(volumes: dict[date, float], monday: date) -> WeekSummary:
     )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class DailyAverage:
     """Mean over published days in a fixed calendar window."""
 
@@ -50,7 +50,7 @@ def _daily_average(volumes: dict[date, float], latest: date, length: int) -> Dai
     return DailyAverage(start, latest, len(values), round(sum(values) / len(values), 2))
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class PeriodChange:
     """Compare corresponding weekdays or calendar dates, in litres."""
 
@@ -147,16 +147,14 @@ def usage_alerts(volumes, latest, options):
     attrs = {"seuil_l": settings["away_limit"]}
     result["away_usage"] = (False, attrs)
     if start and end:
-        attrs.update(debut=start, fin=end)
+        # Keep the absence window and individual dates in config entry options only.
         if latest is None or latest.isoformat() < start:
             result["away_usage"] = (None, attrs)
         else:
             last = min(latest, date.fromisoformat(end))
             days = list(_days(date.fromisoformat(start), last))
             excess = [d for d in days if d in volumes and volumes[d] > settings["away_limit"]]
-            attrs.update(jours_depassement=len(excess), dernier_jour_verifie=last.isoformat())
-            if excess:
-                attrs["dernier_depassement"] = excess[-1].isoformat()
+            attrs["jours_depassement"] = len(excess)
             complete = all(d in volumes for d in days)
             result["away_usage"] = (True if excess else False if complete else None, attrs)
     return result
@@ -248,7 +246,7 @@ def _daily_fee(day, fee):
     return Decimal(str(fee)) / (366 if isleap(day.year) else 365)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class MeterData:
     """Current values, with separate dates for the volume and the meter index."""
 

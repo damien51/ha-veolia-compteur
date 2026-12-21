@@ -106,7 +106,7 @@ Sans relevé du mois en cours, les prévisions restent inconnues. Sans tarif, se
 
 **Configurer → Surconsommation, fuite et vacances** permet de personnaliser trois capteurs binaires. Par défaut, la surconsommation signale un dépassement de 50 % sur la dernière journée publiée. La suspicion de fuite demande une hausse de plus de 30 % chaque jour pendant trois jours consécutifs. La référence est la moyenne des 30 jours précédant la période surveillée (14 valeurs minimum, moyenne non nulle). Une journée manquante dans la série surveillée donne un résultat inconnu.
 
-Pour les vacances, renseignez les dates incluses et la limite quotidienne (20 L par défaut). Le capteur conserve tout dépassement de la période, même publié après le retour. Effacez les deux dates pour le désactiver. Ces indicateurs utilisent les données différées, ne prouvent pas une fuite et ne déclenchent aucune notification automatique.
+Pour les vacances, renseignez les dates incluses et la limite quotidienne (20 L par défaut). Le capteur conserve tout dépassement de la période, même publié après le retour. Effacez les deux dates pour le désactiver. Les dates restent dans les options du compteur. Le capteur expose le seuil et, lorsque la période a commencé à être analysée, le nombre de jours de dépassement. Son état peut donc révéler une absence. Les automatisations qui lisaient les anciens attributs `debut`, `fin`, `dernier_jour_verifie` ou `dernier_depassement` doivent être adaptées. Ces indicateurs utilisent les données différées, ne prouvent pas une fuite et ne déclenchent aucune notification automatique.
 
 ### Cohérence et fiabilité (1.7.3)
 
@@ -147,7 +147,7 @@ Les montants annuels regroupent les factures d’eau disponibles (`CFAEAU`) par 
 
 Le calcul des écarts de volume exige tous les relevés journaliers de la période, du jour de l’index initial inclus au jour de l’index final exclu. L’écart en euros nécessite aussi une facture rapprochée par dates et un tarif ; il tient compte des tarifs datés et du prorata de l’abonnement.
 
-Le capteur **Total des mensualités** expose l’attribut `schedule` (date, montant et état normalisé). Seul `paid` confirme un paiement. Une échéance non confirmée datée d’aujourd’hui ou plus tard est classée à venir ; une date passée ne prouve ni le paiement ni le rejet. Les annulations, rejets et échecs reconnus sont exclus des totaux. La progression divise les paiements confirmés par le total de l’échéancier. Chaque montant est additionné au centime ; la mensualité habituelle est le montant le plus fréquent, uniquement s’il est unique.
+Le capteur **Total des mensualités** expose l’attribut `schedule` (date, montant et état normalisé). L’intégration demande à Recorder d’exclure cet attribut des nouveaux enregistrements. L’échéancier reste visible dans l’état courant. Les capteurs individuels de dates et de montants conservent leur fonctionnement habituel. Seul `paid` confirme un paiement. Une échéance non confirmée datée d’aujourd’hui ou plus tard est classée à venir ; une date passée ne prouve ni le paiement ni le rejet. Les annulations, rejets et échecs reconnus sont exclus des totaux. La progression divise les paiements confirmés par le total de l’échéancier. Chaque montant est additionné au centime ; la mensualité habituelle est le montant le plus fréquent, uniquement s’il est unique.
 
 Une absence de plan signalée par Veolia est distincte d’une erreur de lecture. En cas d’indisponibilité d’une source financière, ses données restent inconnues sans bloquer l’import des consommations. La [carte Veolia Compteur](https://github.com/damien51/ha-veolia-compteur-card) à partir de la v1.1.0 propose alors un onglet **Finances** pour les abonnements activés.
 
@@ -210,6 +210,8 @@ Dans **Consulter ou modifier l’historique**, sélectionnez une période pour c
 Pour un mois à prix variable, le coût mensuel et le coût annuel utilisent les volumes de chaque jour. Si les jours sont incomplets ou leur somme diffère du total officiel de ce mois, ces coûts et leurs projections restent inconnus. Les statistiques Énergie continuent de valoriser les volumes journaliers disponibles. Les tranches tarifaires ne sont pas prises en charge.
 
 ## Aide et confidentialité
+
+La mise à jour ne supprime aucune donnée déjà enregistrée dans Recorder ou dans vos sauvegardes. Avant de partager une capture ou un export, masquez aussi le numéro d’abonnement dans les noms d’entités et les identifiants de statistiques.
 
 Depuis la v1.14.0, l’intégration utilise son propre client de lecture du portail national, avec `aiohttp` fourni par Home Assistant. Merci à [Jezza34000 pour veolia-api](https://github.com/Jezza34000/veolia-api), la bibliothèque utilisée jusqu’à la v1.13.0. Une évolution du portail peut interrompre la connexion.
 

@@ -234,6 +234,8 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
     """Expose one reading from the shared coordinator."""
 
     _attr_has_entity_name = True
+    # The card reads the live schedule. Avoid archiving each copy in Recorder.
+    _unrecorded_attributes = frozenset({"schedule"})
 
     def __init__(self, entry: VeoliaEntry, description: SensorEntityDescription) -> None:
         super().__init__(entry.runtime_data)
