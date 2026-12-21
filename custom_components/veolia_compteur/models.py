@@ -549,7 +549,6 @@ def parse_readings(
         if (value := _volume(row, "consommation", "m3")) is not None:
             totals[month] = value
 
-    last_volume_reading = max(volumes, default=None)
     last_index = max(indexes, default=None)
     # Keep previously published days if a response omits them temporarily.
     # Fresh corrections replace the old volume; never add a cumulative sum.
@@ -560,6 +559,7 @@ def parse_readings(
     published.update(volumes)
     audit = _audit(today, start, totals, volumes, indexes, flags, conflicts, published)
     latest = max(published, default=None)
+    last_volume_reading = latest if volumes else None
     weekly = previous_week = None
     weekly_change = monthly_change = None
     average_7d = average_30d = None
@@ -595,7 +595,7 @@ def parse_readings(
         billing_month=month_start(today),
         index=indexes[last_index] if last_index else None,
         index_date=last_index,
-        daily=volumes[last_volume_reading] if last_volume_reading else None,
+        daily=published[last_volume_reading] if last_volume_reading else None,
         reading_date=last_volume_reading,
         weekly=weekly,
         previous_week=previous_week,

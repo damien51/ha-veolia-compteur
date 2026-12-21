@@ -284,3 +284,43 @@ class ReadingTests(unittest.TestCase):
         merged[date(2025, 1, 2)] = 100
         self.assertEqual(models.statistics_updates({}, merged),
                          [(self.end, 0, 0), (date(2025, 1, 2), 100, 100)])
+
+    def test_retained_newer_day_keeps_latest_reading_and_forecasts_aligned(self):
+        start = date(2025, 1, 1)
+        latest = date(2025, 2, 10)
+        recorded = {start + timedelta(days=i): (100, (i + 1) * 100) for i in range((latest - start).days + 1)}
+        recorded[latest] = (250, recorded[latest][1])
+        readings = [row((start + timedelta(days=i)).isoformat(), 100, 10 + i * 0.1)
+                    for i in range((latest - start).days)]
+        monthly = [{"annee": 2025, "mois": 1, "consommation": {"m3": 3.1}},
+                   {"annee": 2025, "mois": 2, "consommation": {"m3": 1.15}}]
+        data, _ = models.parse_readings(readings, monthly, start, latest,
+                                        contract_start=start, recorded=recorded)
+        self.assertEqual(data.reading_date, latest)
+        self.assertEqual(data.daily, 250)
+        self.assertEqual(data.average_30d.end, latest)
+        self.assertIn("forecast_year", data.forecasts(2, 365))
+
+    def test_recovered_latest_day_updates_reading_date_and_daily(self):
+        recovered_day = date(2025, 1, 3)
+        recorded = {recovered_day: (300, 600)}
+        data, volumes = models.parse_readings(
+            [row("2025-01-01", 100, 10.0), row("2025-01-02", 200, 10.1),
+             {"date_releve": "2025-01-04", "index": {"m3": 10.6}}],
+            [{"annee": 2025, "mois": 1, "consommation": {"litre": 600}}],
+            date(2025, 1, 1), date(2025, 1, 5), contract_start=date(2025, 1, 1),
+            recorded=recorded,
+        )
+        self.assertEqual(volumes[recovered_day], 300)
+        self.assertEqual(data.reading_date, recovered_day)
+        self.assertEqual(data.daily, 300)
+
+    def test_empty_daily_response_keeps_reading_date_none(self):
+        data, volumes = models.parse_readings(
+            [], [{"annee": 2025, "mois": 1, "consommation": {"litre": 100}}],
+            date(2025, 1, 1), date(2025, 1, 5), contract_start=date(2025, 1, 1),
+            recorded={date(2025, 1, 1): (100, 100)},
+        )
+        self.assertEqual(volumes, {})
+        self.assertIsNone(data.reading_date)
+        self.assertIsNone(data.daily)

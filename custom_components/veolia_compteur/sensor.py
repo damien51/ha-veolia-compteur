@@ -244,8 +244,12 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
 
     @property
     def available(self) -> bool:
-        """Retain the last success time during an outage."""
-        return self._source_key in ("last_sync", "water_price") or super().available
+        """Retain local sensors that remain meaningful during an outage."""
+        if self._source_key in ("last_sync", "water_price"):
+            return True
+        if self._source_key == "reading_delay":
+            return self.coordinator.data is not None
+        return super().available
 
     async def async_added_to_hass(self) -> None:
         """Refresh the delay at local midnight even if Veolia has no new data."""

@@ -74,6 +74,10 @@ class EntityHost:
     def __init__(self, meter):
         self.coordinator = meter
 
+    @property
+    def available(self):
+        return self.coordinator.last_update_success
+
 
 package = ModuleType("veolia_flow_test")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/veolia_compteur")]
@@ -192,6 +196,16 @@ class PortalFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.login.assert_awaited_with(self.flow.hass, expected, "123", auth=ANY, code=None)
                 self.assertEqual(result["data_updates"], expected)
                 self.assertEqual(self.flow.unique_id, uid)
+
+    async def test_flow_state_attributes_initialized(self):
+        self.assertEqual(self.flow._communes, {})
+        self.assertEqual(self.flow._choices, ())
+        form = await self.flow.async_step_commune()
+        self.assertEqual(form["step_id"], "commune")
+        self.flow._auth = api.AuthState(expires=flow.monotonic() + 300)
+        form = await self.flow.async_step_subscription()
+        self.assertEqual(form["step_id"], "subscription")
+        self.assertEqual(form["data_schema"][("subscription", None)]["options"], [])
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):
@@ -542,6 +556,90 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await meter.async_request_refresh()
         self.assertGreater(meter._backoff.retry_at, flow.monotonic() + 1700)
+
+    async def test_settings_clear_tariffs_and_edit_guard(self):
+        opts = flow.VeoliaOptionsFlow()
+        opts.config_entry = self.entry
+        opts.async_show_form = opts.async_show_menu = opts.async_create_entry = dict
+        self.entry.options = {
+            "interval_hours": "6", "delay_limit": 3, "price_per_m3": 2.5, "annual_fee": 120.0,
+        }
+        result = await opts.async_step_settings({"interval_hours": "6", "delay_limit": 4})
+        self.assertNotIn("price_per_m3", result["data"])
+        self.assertNotIn("annual_fee", result["data"])
+        self.assertEqual(result["data"]["delay_limit"], 4)
+        self.entry.options = result["data"]
+        self.assertEqual((await opts.async_step_edit())["step_id"], "init")
+        self.entry.options = {**result["data"], "price_per_m3": 2.5}
+        self.assertEqual((await opts.async_step_edit())["step_id"], "init")
+        opts._effective = "not-a-date"
+        self.assertEqual((await opts.async_step_edit())["step_id"], "init")
+
+    async def test_alerts_validate_dates_and_cast_leak_days(self):
+        opts = flow.VeoliaOptionsFlow()
+        opts.config_entry = self.entry
+        opts.async_show_form = opts.async_create_entry = dict
+        opts.add_suggested_values_to_schema = lambda schema, values: schema
+        base = {"high_percent": 50, "leak_percent": 30, "leak_days": 3.0, "away_limit": 20}
+        for start, end in (
+            ("2026-02-30", "2026-03-01"),
+            ("invalid", "2026-03-01"),
+            ("2026-03-02", "2026-03-01"),
+            ("2025-01-01", "2026-01-02"),
+        ):
+            with self.subTest(start=start, end=end):
+                result = await opts.async_step_alerts({**base, "away_start": start, "away_end": end})
+                self.assertEqual(result["errors"]["base"], "invalid_away")
+        result = await opts.async_step_alerts({
+            **base, "away_start": "2026-03-01", "away_end": "2026-03-05",
+        })
+        self.assertEqual(result["data"]["leak_days"], 3)
+        self.assertIs(type(result["data"]["leak_days"]), int)
+
+    async def test_finance_transient_errors_retry_same_day(self):
+        self.entry.options = {"finances": True}
+        meter = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        now = datetime(2026, 6, 18, 8, tzinfo=UTC)
+        coordinator.dt_util.now.return_value = now
+        meter._fetch_meter = AsyncMock(return_value=object())
+
+        meter._client.finance = AsyncMock(side_effect=[TimeoutError(), [], []])
+        await meter.async_refresh()
+        self.assertIsNone(meter._finance_fetch_day)
+        meter._client.finance = AsyncMock(return_value=[])
+        await meter.async_refresh()
+        self.assertEqual(meter._client.finance.await_count, 3)
+        self.assertEqual(meter._finance_fetch_day, now.date())
+
+        meter._finance_fetch_day = None
+        meter._client.finance = AsyncMock(side_effect=api.ApiError("test", 1800))
+        await meter.async_refresh()
+        self.assertIsNone(meter._finance_fetch_day)
+        meter._backoff.retry_at = 0
+        meter._client.finance = AsyncMock(return_value=[])
+        await meter.async_refresh()
+        self.assertEqual(meter._client.finance.await_count, 3)
+        self.assertEqual(meter._finance_fetch_day, now.date())
+
+        meter._finance_fetch_day = None
+        meter._client.finance = AsyncMock(side_effect=[[], api.ApiError("test"), []])
+        await meter.async_refresh()
+        self.assertEqual(meter._client.finance.await_count, 3)
+        self.assertIsNone(meter._finance_fetch_day)
+
+    async def test_reading_delay_available_during_outage(self):
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        by_key = {entity.entity_description.key: entity for entity in entities}
+        meter.data = object()
+        meter.last_update_success = False
+        self.assertTrue(by_key["reading_delay"].available)
+        self.assertTrue(by_key["last_sync"].available)
+        self.assertTrue(by_key["water_price"].available)
+        self.assertFalse(by_key["daily"].available)
+        meter.data = None
+        self.assertFalse(by_key["reading_delay"].available)
 
     def test_schedule_distribution_legacy_preferences_and_dst(self):
         self.assertEqual(polling.interval_hours({}), 6)

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from datetime import date
 from math import isfinite
 from time import monotonic
+from types import MappingProxyType
 from typing import Any
 
 import probatio
@@ -79,6 +80,8 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
     _retry_at = 0.0
     _busy = False
     _removed = False
+    _communes: Mapping[str, str] = MappingProxyType({})
+    _choices: tuple[str, ...] = ()
 
     @callback
     def _forget(self):
@@ -348,6 +351,7 @@ class VeoliaOptionsFlow(OptionsFlow):
     """Set polling, reading delay and optional prices per subscription."""
 
     _selected: str | None = None
+    _effective: str | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -387,10 +391,16 @@ class VeoliaOptionsFlow(OptionsFlow):
         errors = {}
         if user_input is not None:
             start, end = user_input.get("away_start"), user_input.get("away_end")
-            if bool(start) != bool(end) or (start and (
-                start > end or (date.fromisoformat(end) - date.fromisoformat(start)).days > 365
-            )):
+            if bool(start) != bool(end):
                 errors["base"] = "invalid_away"
+            elif start:
+                try:
+                    span = (date.fromisoformat(end) - date.fromisoformat(start)).days
+                except (TypeError, ValueError):
+                    errors["base"] = "invalid_away"
+                else:
+                    if span < 0 or span > 365:
+                        errors["base"] = "invalid_away"
             for key in ALERT_DEFAULTS:
                 value = user_input[key]
                 if not isfinite(value) or value < 0 or (
@@ -402,6 +412,7 @@ class VeoliaOptionsFlow(OptionsFlow):
                 for key in ("away_start", "away_end"):
                     options.pop(key, None)
                 options.update(user_input)
+                options["leak_days"] = int(user_input["leak_days"])
                 return self.async_create_entry(title="", data=options)
         fields = {
             probatio.Required(key): NumberSelector(NumberSelectorConfig(
@@ -479,7 +490,14 @@ class VeoliaOptionsFlow(OptionsFlow):
         history = self._history
         options = self.config_entry.options
         effective = self._selected or self._effective
-        price, fee = tariff_on(date.fromisoformat(effective), options[CONF_PRICE_PER_M3],
+        base_price = options.get(CONF_PRICE_PER_M3)
+        if effective is None or base_price is None:
+            return await self.async_step_init()
+        try:
+            effective_date = date.fromisoformat(effective)
+        except (TypeError, ValueError):
+            return await self.async_step_init()
+        price, fee = tariff_on(effective_date, base_price,
                                options.get(CONF_ANNUAL_FEE, 0), history)
         errors = {}
         if user_input is not None:
@@ -522,7 +540,10 @@ class VeoliaOptionsFlow(OptionsFlow):
             if not isfinite(limit) or limit < 0 or int(limit) != limit:
                 errors[CONF_DELAY_LIMIT] = "invalid_delay"
             if not errors:
-                options = {**self.config_entry.options, **user_input}
+                options = dict(self.config_entry.options)
+                for key in (CONF_PRICE_PER_M3, CONF_ANNUAL_FEE):
+                    options.pop(key, None)
+                options.update(user_input)
                 options[CONF_DELAY_LIMIT] = int(limit)
                 return self.async_create_entry(
                     title="", data=options
