@@ -1,3 +1,12 @@
+# Veolia Compteur v1.16.0 — Portails régionaux
+
+- Choix parmi 14 portails, avec recherche facultative par nom de commune ou code postal avant la connexion.
+- Annuaire séparé des sessions de compte. Les destinations inconnues sont exclues et aucune redirection n’est suivie.
+- Les entrées existantes conservent le portail national. La reconnexion utilise le portail enregistré et les historiques de Perpignan sont séparés de ceux du service partagé.
+- La télérelève journalière reste nécessaire. La compatibilité des comptes régionaux reste à confirmer sur le terrain.
+
+**Vous utilisez un portail régional ?** [Partagez votre expérience dans le fil de retours](https://github.com/damien51/ha-veolia-compteur/issues/1), même si tout fonctionne. Aucun identifiant, relevé ou montant n’est nécessaire.
+
 # Veolia Compteur v1.15.1 — Factures en double
 
 - Si deux factures ont les mêmes dates et le même montant et qu’une référence manque, les montants restent inconnus quel que soit l’ordre des documents. Deux références distinctes restent comptabilisées séparément.

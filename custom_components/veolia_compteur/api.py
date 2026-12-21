@@ -14,8 +14,9 @@ from urllib.parse import quote
 
 from aiohttp import ClientError, ClientResponse, ClientSession
 
-from .const import COGNITO_CLIENT_ID, COGNITO_URL, VEOLIA_URL
+from .const import COGNITO_URL, COMMUNES_URL, DEFAULT_PORTAL
 from .models import subscriptions
+from .portals import PORTALS, commune_choices, search_term
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -108,10 +109,30 @@ async def _check_error(response: ClientResponse, *, login: bool) -> None:
     raise ApiError(f"Service Veolia indisponible (HTTP {status})", delay)
 
 
+async def search_communes(session: ClientSession, query: str) -> dict[str, str]:
+    """Anonymous directory search; use a session separate from subscription reads."""
+    term = search_term(query)
+    try:
+        async with asyncio.timeout(10):
+            async with session.get(
+                COMMUNES_URL, params={"q": term}, allow_redirects=False, ssl=True,
+            ) as response:
+                if response.status == 204:
+                    return {}
+                if response.status != 200:
+                    raise ApiError("Annuaire Veolia indisponible")
+                return commune_choices(await _read_json(response, limit=524288))
+    except (ClientError, TimeoutError, OSError, ValueError):
+        raise ApiError("Recherche de commune impossible") from None
+
+
 class SubscriptionClient:
     """Keep the short-lived access token private to this entry."""
 
-    def __init__(self, username: str, password: str, *, session: ClientSession) -> None:
+    def __init__(
+        self, username: str, password: str, *, session: ClientSession, portal: str = DEFAULT_PORTAL
+    ) -> None:
+        self._portal = PORTALS[portal]
         self._username = username
         self._password = password
         self.session = session
@@ -148,7 +169,7 @@ class SubscriptionClient:
         async with self.session.post(
             COGNITO_URL,
             json={
-                "ClientId": COGNITO_CLIENT_ID,
+                "ClientId": self._portal.client_id,
                 "AuthFlow": "USER_PASSWORD_AUTH",
                 "AuthParameters": {"USERNAME": self._username, "PASSWORD": self._password},
             },
@@ -193,7 +214,7 @@ class SubscriptionClient:
         if not self._access or monotonic() >= self._expires:
             raise _ExpiredSession
         async with self.session.get(
-            f"{VEOLIA_URL}/{path}", params=params, allow_redirects=False, ssl=True,
+            f"{self._portal.backend}/{path}", params=params, allow_redirects=False, ssl=True,
             headers={"Authorization": f"Bearer {self._access}"},
         ) as response:
             if optional and response.status == 204:

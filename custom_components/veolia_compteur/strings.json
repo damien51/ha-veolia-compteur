@@ -4,8 +4,23 @@
     "step": {
       "user": {
         "title": "Connect your Veolia water meter",
-        "description": "Use your eau.veolia.fr customer account. If several subscriptions are available, choose one to add.",
-        "data": {"email": "Email", "password": "Password"}
+        "description": "Choose your customer portal or find it using the meter’s location.",
+        "menu_options": {"portal": "Choose a portal", "lookup": "Find by town or postal code"}
+      },
+      "lookup": {
+        "title": "Find your customer portal",
+        "description": "Only your search term is sent to Veolia’s directory. Leave the field empty to choose manually.",
+        "data": {"query": "Town or five-digit postal code"}
+      },
+      "commune": {
+        "title": "Choose your town",
+        "description": "Only towns with a recognized portal are listed. Check the town and postal code.",
+        "data": {"commune": "Town and customer portal"}
+      },
+      "portal": {
+        "title": "Sign in to your water service",
+        "description": "Check the selected portal before signing in. If several subscriptions are available, choose one to add.",
+        "data": {"portal": "Customer portal", "email": "Email", "password": "Password"}
       },
       "subscription": {
         "title": "Choose a subscription",
@@ -14,20 +29,24 @@
       },
       "reconfigure": {
         "title": "Update Veolia credentials",
-        "description": "The account must still have access to the same subscription to preserve its history.",
+        "description": "Portal: {portal}. The account must still have access to the same subscription to preserve its history.",
         "data": {"email": "Email", "password": "Password"}
       },
       "reauth_confirm": {
         "title": "Reconnect to Veolia",
-        "description": "Sign in again with the account linked to this subscription.",
+        "description": "Portal: {portal}. Sign in again with the account linked to this subscription.",
         "data": {"email": "Email", "password": "Password"}
       }
     },
     "error": {
-      "invalid_auth": "Veolia refused the connection. Check your credentials and any pending verification on eau.veolia.fr.",
-      "cannot_connect": "Could not retrieve your Veolia subscription. Check that the customer portal is available and try again."
+      "invalid_query": "Enter a town name (2 to 80 characters) or a five-digit postal code.",
+      "lookup_failed": "The directory is unavailable. Try again or leave the field empty to choose manually.",
+      "no_commune": "No matching town with a supported portal. Refine your search or leave the field empty to choose manually.",
+      "invalid_auth": "Veolia refused the connection. Check the selected portal and your credentials.",
+      "cannot_connect": "Could not retrieve your subscription. Check the portal and any pending verification. Additional verification codes are not supported."
     },
     "abort": {
+      "invalid_portal": "Unknown portal or inconsistent subscription. Check your configuration.",
       "already_configured": "This subscription is already configured.",
       "unique_id_mismatch": "This account does not match the configured subscription.",
       "reconfigure_successful": "Veolia credentials updated.",

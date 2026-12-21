@@ -4,8 +4,23 @@
     "step": {
       "user": {
         "title": "Connecter ton compteur d’eau Veolia",
-        "description": "Utilise ton compte eau.veolia.fr. Si plusieurs abonnements sont disponibles, choisis celui à ajouter.",
-        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+        "description": "Choisis ton espace client ou retrouve-le à partir de la commune du compteur.",
+        "menu_options": {"portal": "Choisir un portail", "lookup": "Rechercher par commune ou code postal"}
+      },
+      "lookup": {
+        "title": "Trouver ton espace client",
+        "description": "Seule ta recherche est transmise à l’annuaire Veolia. Laisse le champ vide pour choisir manuellement.",
+        "data": {"query": "Commune ou code postal à cinq chiffres"}
+      },
+      "commune": {
+        "title": "Choisir ta commune",
+        "description": "Seules les communes avec un portail reconnu sont proposées. Vérifie le nom et le code postal.",
+        "data": {"commune": "Commune et espace client"}
+      },
+      "portal": {
+        "title": "Se connecter au service de l’eau",
+        "description": "Vérifie le portail sélectionné avant de te connecter. Si plusieurs abonnements sont disponibles, choisis celui à ajouter.",
+        "data": {"portal": "Espace client", "email": "Adresse e-mail", "password": "Mot de passe"}
       },
       "subscription": {
         "title": "Choisir un abonnement",
@@ -14,20 +29,24 @@
       },
       "reconfigure": {
         "title": "Modifier les identifiants Veolia",
-        "description": "Le compte doit conserver l’accès au même abonnement pour préserver son historique.",
+        "description": "Portail : {portal}. Le compte doit conserver l’accès au même abonnement pour préserver son historique.",
         "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
       },
       "reauth_confirm": {
         "title": "Rétablir la connexion à Veolia",
-        "description": "Reconnecte-toi avec le compte associé à cet abonnement.",
+        "description": "Portail : {portal}. Reconnecte-toi avec le compte associé à cet abonnement.",
         "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
       }
     },
     "error": {
-      "invalid_auth": "Veolia a refusé la connexion. Vérifie tes identifiants et les éventuelles demandes de vérification sur eau.veolia.fr.",
-      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie que le site Veolia est accessible, puis réessaie."
+      "invalid_query": "Indique un nom de commune (2 à 80 caractères) ou un code postal à cinq chiffres.",
+      "lookup_failed": "Annuaire indisponible. Réessaie ou laisse le champ vide pour choisir manuellement.",
+      "no_commune": "Aucune commune trouvée avec un portail pris en charge. Précise ta recherche ou laisse le champ vide pour choisir manuellement.",
+      "invalid_auth": "Veolia a refusé la connexion. Vérifie le portail sélectionné et tes identifiants.",
+      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie le portail et les demandes de vérification en attente. Les codes supplémentaires ne sont pas pris en charge."
     },
     "abort": {
+      "invalid_portal": "Portail inconnu ou abonnement incohérent. Vérifie la configuration.",
       "already_configured": "Cet abonnement est déjà configuré.",
       "unique_id_mismatch": "Ce compte ne correspond pas à l’abonnement configuré.",
       "reconfigure_successful": "Identifiants Veolia mis à jour.",

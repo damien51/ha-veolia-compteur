@@ -20,6 +20,7 @@ package = ModuleType("veolia_transport_test")
 package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components/veolia_compteur")]
 with patch.dict(sys.modules, {package.__name__: package}):
     api = import_module(f"{package.__name__}.api")
+    const = import_module(f"{package.__name__}.const")
 
 
 class Response:
@@ -47,9 +48,10 @@ class Response:
 class Session:
     """A finite script: an unexpected extra request always fails the test."""
 
-    def __init__(self, *responses):
+    def __init__(self, *responses, backend=const.VEOLIA_URL):
         self.responses = list(responses)
         self.calls = []
+        self.backend = backend
 
     def _next(self, method, url, kwargs):
         if kwargs.get("allow_redirects") is not False:
@@ -59,7 +61,10 @@ class Session:
         if method == "POST":
             if url != api.COGNITO_URL or "Authorization" in kwargs["headers"]:
                 raise AssertionError("Unexpected authentication destination or headers")
-        elif not url.startswith(api.VEOLIA_URL + "/") or "json" in kwargs:
+        elif self.backend == const.COMMUNES_URL:
+            if url != self.backend or set(kwargs) != {"params", "ssl", "allow_redirects"}:
+                raise AssertionError("Unexpected directory request")
+        elif not url.startswith(self.backend + "/") or "json" in kwargs:
             raise AssertionError("Unexpected resource request")
         self.calls.append((method, url, kwargs))
         if not self.responses:
@@ -96,6 +101,91 @@ def client(*responses):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_default_and_regional_routes_survive_reconnect(self):
+        national = client(*login())
+        await national.connect("demo")
+        default_id = national.session.calls[0][2]["json"]["ClientId"]
+        self.assertEqual(default_id, api.PORTALS[const.DEFAULT_PORTAL].client_id)
+        self.assertEqual(len(api.PORTALS), 14)
+        self.assertEqual(len({p.client_id for p in api.PORTALS.values()}), 14)
+        for host, portal in api.PORTALS.items():
+            with self.subTest(host=host):
+                backend = ("https://prd-ael-sirius-pmm-backend.istefr.fr"
+                           if host == "www.ea-pm.fr" else const.VEOLIA_URL)
+                session = Session(*login(), Response(401), *login(), Response(200, []),
+                                  Response(204), backend=backend)
+                meter = api.SubscriptionClient("test@example.invalid", uuid4().hex,
+                                               session=session, portal=host)
+                await meter.connect("demo")
+                await meter.consumption(2026, 1)
+                await meter.finance("invoices")
+                self.assertEqual([opts["json"]["ClientId"] for method, _, opts in session.calls
+                                  if method == "POST"], [portal.client_id] * 2)
+                self.assertEqual(session.calls[-1][1], backend + "/documents-archive/abonnement/demo/factures")
+                self.assertFalse(session.responses)
+                meter.clear_credentials()
+
+    async def test_dedicated_numbering_and_legacy_ids(self):
+        national = api.PORTALS[const.DEFAULT_PORTAL]
+        dinan = api.PORTALS["eaux-de-dinan.monespace.eau.veolia.fr"]
+        pmm = api.PORTALS["www.ea-pm.fr"]
+        self.assertEqual(national.unique_id("0001"), "0001")
+        self.assertEqual(dinan.unique_id("0001"), "0001")
+        self.assertNotEqual(pmm.unique_id("0001"), national.unique_id("0001"))
+        for portal in (national, dinan, pmm):
+            self.assertEqual(portal.subscription(portal.unique_id("0001")), "0001")
+        with self.assertRaises(ValueError):
+            national.subscription(pmm.unique_id("0001"))
+        with self.assertRaises(ValueError):
+            pmm.subscription("0001")
+        with self.assertRaises(KeyError):
+            api.SubscriptionClient("test@example.invalid", uuid4().hex,
+                                   session=Session(), portal="unknown.invalid")
+
+    async def test_anonymous_lookup_keeps_distinct_towns_and_portals(self):
+        dinan = "eaux-de-dinan.monespace.eau.veolia.fr"
+        row = {"code_postal": "01234", "libelle": "VILLE A", "type_commune": "REDIRIGE",
+               "url_redirection": f"https://{dinan}?numero_commune=1"}
+        session = Session(Response(200, [
+            row, dict(row, numero_quartier=2), dict(row, libelle="VILLE B"),
+            dict(row, url_redirection="https://www.ea-pm.fr/"),
+            {"libelle": "VILLE C", "code_postal": "01234", "type_commune": "NON_REDIRIGE"},
+            dict(row, type_commune="NON_DESSERVIE"),
+        ]), backend=const.COMMUNES_URL)
+        results = await api.search_communes(session, " 01234 ")
+        self.assertEqual(len(results), 4)
+        self.assertCountEqual(results.values(), [dinan, dinan, "www.ea-pm.fr", const.DEFAULT_PORTAL])
+        self.assertEqual(session.calls[0][2]["params"], {"q": "01234"})
+        self.assertEqual(len(session.calls), 1)
+
+    async def test_unknown_destinations_do_not_fall_back_to_national(self):
+        rows = [{"type_commune": "REDIRIGE", "code_postal": "12345", "libelle": "TEST",
+                 "url_redirection": url} for url in (
+            "https://eau.veolia.fr.example.invalid", "https://eau.veolia.fr@other.invalid",
+            "https://unknown.invalid@eau.veolia.fr", "http://www.ea-pm.fr",
+            "https://www.ea-pm.fr:444", "https://[", None,
+        )]
+        session = Session(Response(200, rows + [None, {}, dict(rows[0], type_commune="NON_REDIRIGE")]),
+                          backend=const.COMMUNES_URL)
+        self.assertEqual(await api.search_communes(session, "L’Haÿ-les-Roses"), {})
+        self.assertEqual(len(session.calls), 1)
+
+    async def test_directory_errors_and_query_privacy(self):
+        session = Session(backend=const.COMMUNES_URL)
+        for query in ("", "A", "1234", "user@example.invalid", "https://example.invalid", "X" * 81):
+            with self.assertRaises(ValueError):
+                await api.search_communes(session, query)
+        self.assertFalse(session.calls)
+        for response in (Response(302), Response(401), Response(429), Response(200, {}),
+                         Response(200, b" " * 524289), Response(200, TimeoutError())):
+            session = Session(response, backend=const.COMMUNES_URL)
+            with self.assertRaises(api.ApiError) as caught:
+                await api.search_communes(session, "Dinan")
+            self.assertNotIn("Dinan", str(caught.exception))
+            self.assertTrue(response.closed)
+        session = Session(Response(204), backend=const.COMMUNES_URL)
+        self.assertEqual(await api.search_communes(session, "Dinan"), {})
+
     async def test_optional_reads_are_scoped_and_never_fetch_documents(self):
         meter = client(*login(), Response(200, [{"cle_document": "not-a-path"}]),
                        Response(204), Response(204))
@@ -103,7 +193,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         await meter.finance("invoices")
         self.assertEqual(await meter.finance("periods"), [])
         self.assertEqual(await meter.finance("plan"), {"prelevements_echeancier": []})
-        self.assertEqual([(m, url.removeprefix(api.VEOLIA_URL))
+        self.assertEqual([(m, url.removeprefix(const.VEOLIA_URL))
                           for m, url, _ in meter.session.calls[3:]], [
             ("GET", "/documents-archive/abonnement/demo/factures"),
             ("GET", "/consommations/facturation/demo"),

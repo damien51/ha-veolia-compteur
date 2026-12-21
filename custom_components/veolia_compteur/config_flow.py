@@ -38,37 +38,80 @@ from .const import (
     CONF_DELAY_LIMIT,
     CONF_FINANCES,
     CONF_INTERVAL_HOURS,
+    CONF_PORTAL,
     CONF_PRICE_PER_M3,
     CONF_TARIFFS,
     DEFAULT_DELAY_LIMIT,
     DEFAULT_INTERVAL_HOURS,
+    DEFAULT_PORTAL,
     DOMAIN,
     INTERVAL_HOURS,
     NAME,
 )
-from .coordinator import ChooseSubscription, async_login
+from .coordinator import ChooseSubscription, async_login, async_lookup_communes
 from .models import ALERT_DEFAULTS, tariff_on
+from .portals import PORTALS
 
-SCHEMA = probatio.Schema(
-    {
-        probatio.Required(CONF_EMAIL): TextSelector(
-            TextSelectorConfig(type=TextSelectorType.EMAIL)
-        ),
-        probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
-    }
-)
+CREDENTIAL_FIELDS = {
+    probatio.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL)),
+    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+}
 
 
 class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Bind the entry to the subscription, not to an e-mail address."""
 
     VERSION = 3
+    _portal = DEFAULT_PORTAL
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         """Configure the local tariff independently of portal credentials."""
         return VeoliaOptionsFlow()
+
+    async def async_step_user(self, user_input=None):
+        """Select a portal directly or look it up before entering credentials."""
+        return self.async_show_menu(step_id="user", menu_options=["portal", "lookup"])
+
+    async def async_step_lookup(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            query = user_input.get("query", "").strip()
+            if not query:
+                return await self.async_step_portal()
+            try:
+                self._communes = await async_lookup_communes(self.hass, query)
+            except ValueError:
+                errors["query"] = "invalid_query"
+            except UpdateFailed:
+                errors["base"] = "lookup_failed"
+            else:
+                if self._communes:
+                    return await self.async_step_commune()
+                errors["base"] = "no_commune"
+        return self.async_show_form(
+            step_id="lookup", errors=errors,
+            data_schema=probatio.Schema({probatio.Optional("query"): str}),
+        )
+
+    async def async_step_commune(self, user_input=None):
+        """Do not guess a municipality from a shared postal code."""
+        if user_input is not None and user_input["commune"] in self._communes:
+            self._portal = self._communes[user_input["commune"]]
+            self._communes = {}
+            return await self.async_step_portal()
+        return self.async_show_form(
+            step_id="commune",
+            data_schema=probatio.Schema({
+                probatio.Required("commune"): SelectSelector(SelectSelectorConfig(
+                    mode=SelectSelectorMode.DROPDOWN, options=list(self._communes)
+                ))
+            }),
+        )
+
+    async def async_step_portal(self, user_input=None):
+        return await self._async_credentials(user_input)
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         """Ask for credentials again after a confirmed authentication failure."""
@@ -78,16 +121,16 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Use the same checks as on first setup."""
-        return await self.async_step_user(user_input)
+        return await self._async_credentials(user_input)
 
     async def async_step_reconfigure(self, user_input=None):
         """Change credentials without remapping existing statistics."""
-        return await self.async_step_user(user_input)
+        return await self._async_credentials(user_input)
 
     async def async_step_subscription(self, user_input=None):
         if user_input is not None and user_input["subscription"] in self._choices:
-            self._selected = user_input["subscription"]
-            return await self.async_step_user(self._credentials)
+            credentials, self._credentials = self._credentials, None
+            return await self._async_credentials(credentials, user_input["subscription"])
         return self.async_show_form(
             step_id="subscription",
             data_schema=probatio.Schema({
@@ -97,8 +140,8 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
             }),
         )
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
+    async def _async_credentials(
+        self, user_input: dict[str, Any] | None, selected: str | None = None
     ) -> ConfigFlowResult:
         """Validate credentials and reject duplicate or different subscriptions."""
         errors: dict[str, str] = {}
@@ -107,13 +150,25 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry() if reauth else (
             self._get_reconfigure_entry() if reconfigure else None
         )
+        if entry is not None:
+            # Reauthentication must never move a subscription to another backend.
+            self._portal = entry.data.get(CONF_PORTAL, DEFAULT_PORTAL)
+            try:
+                selected = PORTALS[self._portal].subscription(entry.unique_id)
+            except (KeyError, TypeError, ValueError):
+                return self.async_abort(reason="invalid_portal")
+        elif user_input is not None:
+            if user_input.get(CONF_PORTAL) not in PORTALS:
+                return self.async_abort(reason="invalid_portal")
+            self._portal = user_input[CONF_PORTAL]
+        portal = PORTALS[self._portal]
         if user_input is not None:
             credentials = {
+                CONF_PORTAL: self._portal,
                 CONF_EMAIL: user_input[CONF_EMAIL].strip(),
                 CONF_PASSWORD: user_input[CONF_PASSWORD],
             }
             try:
-                selected = entry.unique_id if entry else getattr(self, "_selected", None)
                 client = await async_login(self.hass, credentials, selected)
             except ChooseSubscription as choice:
                 self._credentials = credentials
@@ -125,7 +180,8 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 subscription = str(client.account_data.id_abonnement)
-                await self.async_set_unique_id(subscription)
+                unique_id = portal.unique_id(subscription)
+                await self.async_set_unique_id(unique_id)
                 if entry is not None:
                     self._abort_if_unique_id_mismatch()
                     return self.async_update_reload_and_abort(
@@ -134,13 +190,21 @@ class VeoliaConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
-                    title=f"{NAME} {subscription}", data=credentials
+                    title=f"{NAME} {unique_id}", data=credentials
                 )
-        self._selected = None
-        self._credentials = None
+        fields = {}
+        if entry is None:
+            fields[probatio.Required(CONF_PORTAL, default=self._portal)] = SelectSelector(
+                SelectSelectorConfig(
+                    mode=SelectSelectorMode.DROPDOWN,
+                    options=[{"value": host, "label": f"{item.name} ({host})"}
+                             for host, item in PORTALS.items()],
+                )
+            )
         return self.async_show_form(
-            step_id="reauth_confirm" if reauth else "reconfigure" if reconfigure else "user",
-            data_schema=SCHEMA,
+            step_id="reauth_confirm" if reauth else "reconfigure" if reconfigure else "portal",
+            data_schema=probatio.Schema({**fields, **CREDENTIAL_FIELDS}),
+            description_placeholders={"portal": portal.name} if entry is not None else None,
             errors=errors,
         )
 

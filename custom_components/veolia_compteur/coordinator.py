@@ -12,27 +12,30 @@ from aiohttp import DummyCookieJar
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from . import finance
-from .api import ApiError, InvalidCredentials, SubscriptionClient
+from .api import ApiError, InvalidCredentials, SubscriptionClient, search_communes
 from .api import ChooseSubscription as ChooseSubscription  # Re-export for config_flow.
 from .const import (
     CONF_ANNUAL_FEE,
     CONF_FINANCES,
     CONF_INTERVAL_HOURS,
+    CONF_PORTAL,
     CONF_PRICE_PER_M3,
     CONF_TARIFFS,
     CORRECTION_WINDOW,
     DEFAULT_INTERVAL_HOURS,
+    DEFAULT_PORTAL,
     DOMAIN,
     HISTORY_MONTHS,
 )
 from .models import MeterData, month_start, parse_readings, restore_dates
+from .portals import PORTALS
 from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +54,23 @@ def _api_errors() -> Iterator[None]:
         raise UpdateFailed("Délai de réponse Veolia dépassé") from None
 
 
+def _session(hass: HomeAssistant, *, auto_cleanup: bool):
+    return async_create_clientsession(
+        hass, verify_ssl=True, auto_cleanup=auto_cleanup,
+        cookie_jar=DummyCookieJar(), trust_env=False,
+    )
+
+
+async def async_lookup_communes(hass: HomeAssistant, query: str) -> dict[str, str]:
+    """No credentials, subscription state or cookies are shared with the directory."""
+    session = _session(hass, auto_cleanup=False)
+    try:
+        with _api_errors():
+            return await search_communes(session, query)
+    finally:
+        session.detach()
+
+
 def _client(
     hass: HomeAssistant, credentials: Mapping[str, str], *, auto_cleanup: bool
 ) -> SubscriptionClient:
@@ -58,10 +78,8 @@ def _client(
     return SubscriptionClient(
         credentials[CONF_EMAIL],
         credentials[CONF_PASSWORD],
-        session=async_create_clientsession(
-            hass, verify_ssl=True, auto_cleanup=auto_cleanup,
-            cookie_jar=DummyCookieJar(), trust_env=False,
-        ),
+        portal=credentials.get(CONF_PORTAL, DEFAULT_PORTAL),
+        session=_session(hass, auto_cleanup=auto_cleanup),
     )
 
 
@@ -93,6 +111,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             always_update=True,
         )
         self.entry = entry
+        try:
+            portal = PORTALS[entry.data.get(CONF_PORTAL, DEFAULT_PORTAL)]
+            self._subscription = portal.subscription(entry.unique_id)
+        except (KeyError, TypeError, ValueError):
+            raise ConfigEntryError("Portail ou abonnement Veolia invalide") from None
         self._client = _client(hass, entry.data, auto_cleanup=True)
         entry.async_on_unload(self._client.clear_credentials)
         self._volumes: dict[date, float] = {}
@@ -214,10 +237,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
     async def _fetch_meter(self) -> MeterData:
         client = self._client
         with _api_errors():
-            await client.connect(self.entry.unique_id)
-        subscription = str(client.account_data.id_abonnement)
-        if subscription != self.entry.unique_id:
+            await client.connect(self._subscription)
+        if str(client.account_data.id_abonnement) != self._subscription:
             raise UpdateFailed("L’abonnement Veolia a changé")
+        # Recorder uses the stable HA key, never the unqualified PMM number.
+        subscription = str(self.entry.unique_id)
 
         today = dt_util.now().date()
         try:

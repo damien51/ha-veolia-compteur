@@ -1,14 +1,14 @@
-"""Constants for the national Veolia Eau customer portal."""
+"""Constants for Veolia Eau customer portals."""
 
 from datetime import timedelta
 
 DOMAIN = "veolia_compteur"
 NAME = "Veolia Compteur"
-# Fixed endpoints for the national portal. The public Cognito application
-# identifier identifies the portal, not an individual account or an API key.
+CONF_PORTAL = "portal"
+DEFAULT_PORTAL = "eau.veolia.fr"
 COGNITO_URL = "https://cognito-idp.eu-west-3.amazonaws.com"
-COGNITO_CLIENT_ID = "3kghade1fg54739kj8pkbova8j"
 VEOLIA_URL = "https://prd-ael-sirius-backend.istefr.fr"
+COMMUNES_URL = "https://prd-ael-sirius-refcommunes.istefr.fr/communes-nationales"
 CONF_PRICE_PER_M3 = "price_per_m3"
 CONF_ANNUAL_FEE = "annual_fee"
 CONF_TARIFFS = "tariff_history"

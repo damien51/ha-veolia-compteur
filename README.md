@@ -8,11 +8,13 @@ Suivez votre consommation d’eau, comparez les mêmes jours d’une période à
 
 Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais.
 
+> **Vous utilisez l’un des [13 portails régionaux](#portails-veolia) ?** [Indiquez-nous ce qui fonctionne ou bloque](https://github.com/damien51/ha-veolia-compteur/issues/1) : sélection du portail, connexion et relevés journaliers. Un retour positif est tout aussi utile. Le fil est public : ne partagez ni données personnelles, ni relevés, ni montants.
+
 ## Avant de commencer
 
 - **Home Assistant 2026.12 ou ultérieur**, avec [Recorder](https://www.home-assistant.io/integrations/recorder/) activé (configuration par défaut).
-- Un compte sur le portail national [eau.veolia.fr](https://www.eau.veolia.fr/) et un compteur télérelevé. Vérifiez que vous voyez des consommations **par jour** dans votre espace client.
-- Ajoutez une entrée par abonnement. Les portails locaux distincts et les codes de vérification par e-mail ne sont pas pris en charge.
+- Un compte sur l’un des [portails proposés](#portails-veolia) et un compteur télérelevé. Vérifiez que vous voyez des consommations **par jour** dans votre espace client. Les volumes facturés seuls ne suffisent pas.
+- Ajoutez une entrée par abonnement. Si le portail exige un code de vérification supplémentaire (SMS ou e-mail), la connexion s’arrête.
 
 ## Installation par le Marketplace
 
@@ -28,7 +30,35 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
    [![Configurer Veolia Compteur dans Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=veolia_compteur)
 
-5. Saisissez vos identifiants de l’espace client Veolia dans Home Assistant. Aucun compte développeur Veolia n’est nécessaire.
+5. Sélectionnez votre espace client puis saisissez ses identifiants dans Home Assistant. Aucun compte développeur Veolia n’est nécessaire.
+
+### Portails Veolia
+
+Depuis la v1.16.0, l’assistant propose deux parcours :
+
+- **Choisir un portail** : sélectionnez l’espace client indiqué sur votre facture. Veolia France est proposé par défaut.
+- **Rechercher par commune ou code postal** : saisissez la commune du compteur ou ses cinq chiffres, puis sélectionnez la commune dans les résultats. Vérifiez le portail proposé avant de vous connecter. Seules les communes associées à un portail connu sont proposées. Si l’annuaire est indisponible, validez le champ vide pour passer au choix manuel.
+
+| Espace client | Site |
+| --- | --- |
+| Veolia France | `eau.veolia.fr` |
+| Atlantic’Eau | `atlantic-eau.monespace.eau.veolia.fr` |
+| BRIVAL – Ouest Briard | `brivalsmaepob.monespace.eau.veolia.fr` |
+| C Mon O | `c-mon-o.monespace.eau.veolia.fr` |
+| Calléo | `eaudelacall.monespace.eau.veolia.fr` |
+| Eau de Toulouse Métropole | `eaudetm.monespace.eau.veolia.fr` |
+| Eau du Coquelicot | `coquelicot.monespace.eau.veolia.fr` |
+| Eaux de Dinan | `eaux-de-dinan.monespace.eau.veolia.fr` |
+| Nantes Métropole | `nantes-metropole.monespace.eau.veolia.fr` |
+| Odici | `odici.monespace.eau.veolia.fr` |
+| Perpignan Méditerranée | `www.ea-pm.fr` |
+| So’Bass | `sobass.monespace.eau.veolia.fr` |
+| Valyo | `valyo.monespace.eau.veolia.fr` |
+| Vendée Eau (secteurs gérés par Veolia) | `monespace85.eau.veolia.fr` |
+
+Ces 14 destinations ont été retrouvées dans l’annuaire public de Veolia. La connexion, la télérelève et les finances restent à confirmer selon les contrats régionaux. Références communautaires des applications publiques : [Gladys Veolia](https://github.com/prohand/gladys-veolia/blob/bb8481dad6ac65361f8d5266310a787c005fbbb1/src/veolia/portals.js) et [foXaCe](https://github.com/foXaCe/veolia-api/blob/b9ef0e33550c1a0c871ca49c36d737076a07c880/veolia_api/portals.py). Le client de cette intégration fonctionne indépendamment de ces projets.
+
+**Mise à jour :** les entrées existantes conservent le portail national et leurs identifiants, sans migration. La reconnexion et la reconfiguration conservent le portail et l’abonnement enregistrés. Les portails partageant le même service ne peuvent pas ajouter deux fois le même numéro d’abonnement. Perpignan dispose d’un service distinct : ses identifiants Home Assistant portent le préfixe `pmm_` pour séparer les historiques.
 
 ### Plusieurs compteurs et diagnostics (1.11.0)
 
@@ -153,11 +183,12 @@ Pour un mois à prix variable, le coût mensuel et le coût annuel utilisent les
 
 Depuis la v1.14.0, l’intégration utilise son propre client de lecture du portail national, avec `aiohttp` fourni par Home Assistant. Merci à [Jezza34000 pour veolia-api](https://github.com/Jezza34000/veolia-api), la bibliothèque utilisée jusqu’à la v1.13.0. Une évolution du portail peut interrompre la connexion.
 
-- Les identifiants restent enregistrés dans la configuration de Home Assistant. Le client les envoie uniquement au service d’authentification Amazon Cognito du portail. Les relevés sont demandés au service Veolia. Les deux destinations sont fixes, les certificats HTTPS sont vérifiés et les redirections sont refusées.
+- La recherche facultative transmet uniquement le texte de la recherche à l’annuaire Veolia, dans une session séparée. Ni la commune ni le code postal ne sont enregistrés dans l’entrée. Les liens renvoyés ne sont jamais suivis : le nom d’hôte doit correspondre à un portail de la liste.
+- Les identifiants restent enregistrés dans la configuration de Home Assistant. Le client les envoie uniquement au service d’authentification Amazon Cognito du portail. Les relevés sont demandés au service Veolia associé. Les destinations sont fixes, les certificats HTTPS sont vérifiés et les redirections sont refusées.
 - Chaque abonnement dispose de sa propre session sans cookies. Seul le jeton d’accès est réutilisé, uniquement en mémoire, jusqu’à une marge avant son expiration. Un redémarrage ou le déchargement de l’entrée met fin à cette réutilisation. Les jetons d’identité et de renouvellement ne sont pas conservés.
 - Chaque synchronisation vérifie l’abonnement et le contrat, même avec une session valide. Si une lecture reçoit un refus HTTP 401, une seule reconnexion est autorisée. La période interrompue est relue uniquement si le même contrat et le même compteur sont retrouvés.
 - Si le portail exige une vérification supplémentaire, la connexion s’arrête. Consultez votre espace client. L’intégration ne traite pas les codes de vérification.
 
-Si la connexion échoue, vérifiez l’accès au portail national et les éventuelles demandes de vérification sur le site. Pour [signaler un problème](https://github.com/damien51/ha-veolia-compteur/issues), indiquez les versions de Home Assistant et de l’intégration. Masquez vos identifiants, numéros de contrat et de compteur, et toute donnée personnelle.
+Si la connexion échoue, vérifiez l’accès au portail sélectionné et les éventuelles demandes de vérification sur le site. Pour [signaler un problème](https://github.com/damien51/ha-veolia-compteur/issues), indiquez le portail, les versions de Home Assistant et de l’intégration. Masquez vos identifiants, numéros de contrat et de compteur, et toute donnée personnelle.
 
 [Licence MIT](LICENSE)
