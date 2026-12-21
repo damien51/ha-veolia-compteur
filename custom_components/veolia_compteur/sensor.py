@@ -344,7 +344,9 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
             ):
                 return self.coordinator.finance_summary.get(f"{self._source_key}_attributes")
             return None
-        if self._source_key in ("last_sync", "next_sync", "water_price"):
+        if self._source_key == "last_sync":
+            return self.coordinator.sync_attributes
+        if self._source_key in ("next_sync", "water_price"):
             return None
         data = self.coordinator.data
         if self._source_key in ("monthly", "yearly"):

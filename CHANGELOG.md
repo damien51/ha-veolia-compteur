@@ -1,5 +1,7 @@
 # En développement
 
+- Le capteur de dernière synchronisation expose le résultat du dernier essai et l’heure possible de reprise manuelle. Les erreurs du bouton d’actualisation sont traduites en français et en anglais.
+
 - Calcul partagé des prévisions et des alertes par compteur, renouvelé après synchronisation ou changement des options. Les prévisions tiennent aussi compte du changement de jour.
 - Références comparables pour les montants et volumes facturés. Une estimation globale du prix moyen ne produit plus de pourcentage d’évolution.
 

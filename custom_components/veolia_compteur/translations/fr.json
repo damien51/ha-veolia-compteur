@@ -1,5 +1,11 @@
 {
   "title": "Veolia Compteur",
+  "exceptions": {
+    "refresh_reauth": {"message": "Reconnectez votre compte Veolia dans les paramètres de Home Assistant."},
+    "refresh_busy": {"message": "Une synchronisation Veolia est déjà en cours."},
+    "refresh_wait": {"message": "Patientez encore {seconds} s avant de relancer la synchronisation Veolia."},
+    "refresh_failed": {"message": "La synchronisation a échoué. Vérifiez la connexion au portail Veolia."}
+  },
   "config": {
     "step": {
       "user": {

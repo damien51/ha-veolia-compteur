@@ -39,6 +39,14 @@ class FlowHost:
         pass
 
 
+class HomeAssistantError(RuntimeError):
+    def __init__(self, *, translation_domain, translation_key, translation_placeholders=None):
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
+        super().__init__(translation_key)
+
+
 class UpdateFailed(Exception):
     def __init__(self, message, retry_after=None):
         self.retry_after = retry_after
@@ -105,7 +113,7 @@ with patch.dict(sys.modules, {
     "homeassistant.helpers.event": SimpleNamespace(async_track_time_change=None),
     "homeassistant.core": SimpleNamespace(callback=lambda func: func, HomeAssistant=object),
     "homeassistant.exceptions": SimpleNamespace(
-        ConfigEntryAuthFailed=PermissionError, ConfigEntryError=ValueError, HomeAssistantError=RuntimeError,
+        ConfigEntryAuthFailed=PermissionError, ConfigEntryError=ValueError, HomeAssistantError=HomeAssistantError,
     ),
     "homeassistant.helpers.aiohttp_client": SimpleNamespace(async_create_clientsession=None),
     "homeassistant.helpers.device_registry": SimpleNamespace(DeviceInfo=dict),
@@ -584,6 +592,55 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meter.last_update_success_time, now - timedelta(hours=2))
         self.entry.pref_disable_polling = True
         self.assertIsNone(meter.next_sync)
+
+    async def test_translated_refresh_errors_and_safe_status(self):
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        last = next(s for s in entities if s.entity_description.key == "last_sync")
+        meter.async_refresh = AsyncMock()
+        meter._polling = True
+        with self.assertRaises(HomeAssistantError) as err:
+            await meter.async_request_refresh()
+        self.assertEqual(err.exception.translation_key, "refresh_busy")
+        meter._polling = False
+        meter._manual_after = 132
+        with patch.object(coordinator, "monotonic", return_value=100.25), self.assertRaises(HomeAssistantError) as err:
+            await meter.async_request_refresh()
+        self.assertEqual(err.exception.translation_domain, "veolia_compteur")
+        self.assertEqual(err.exception.translation_key, "refresh_wait")
+        self.assertEqual(err.exception.translation_placeholders, {"seconds": "32"})
+        meter.async_refresh.assert_not_called()
+        meter._manual_after = 0
+        meter.last_update_success = False
+        with self.assertRaises(HomeAssistantError) as err:
+            await meter.async_request_refresh()
+        self.assertEqual(err.exception.translation_key, "refresh_failed")
+        self.assertEqual(last.extra_state_attributes, {"sync_status": "failed"})
+        meter._blocked = True
+        with self.assertRaises(HomeAssistantError) as err:
+            await meter.async_request_refresh()
+        self.assertEqual(err.exception.translation_key, "refresh_reauth")
+        self.assertEqual(last.extra_state_attributes, {"sync_status": "reauth"})
+        meter.async_refresh.assert_awaited_once()
+
+    async def test_manual_deadline_is_absolute_stable_and_respects_optional_throttling(self):
+        meter = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        meter._fetch_meter = AsyncMock(return_value=object())
+        now = datetime(2026, 3, 29, 1, 59, tzinfo=ZoneInfo("Europe/Paris"))
+        coordinator.dt_util.now.return_value = now
+        await meter.async_refresh()
+        self.assertEqual(meter.sync_attributes, {
+            "sync_status": "ok", "manual_available_at": "2026-03-29T01:04:00+00:00",
+        })
+        meter.finances_enabled = True
+        self.entry.options = {"finances": True}
+        meter._client.finance = AsyncMock(side_effect=api.ApiError("sensitive", 1200))
+        await meter.async_refresh()
+        coordinator.dt_util.now.return_value = now + timedelta(hours=5)
+        self.assertEqual(meter.sync_attributes, {
+            "sync_status": "ok", "manual_available_at": "2026-03-29T01:19:00+00:00",
+        })
 
     async def test_backoff_blocks_manual_calls_and_settings_do_not_force_requests(self):
         meter = coordinator.VeoliaCoordinator(self.hass, self.entry)

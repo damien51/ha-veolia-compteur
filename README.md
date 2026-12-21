@@ -124,6 +124,8 @@ Dans **Veolia Compteur → Configurer**, choisissez **3, 6, 12 ou 24 heures**. L
 
 Changer l’intervalle reprogramme les synchronisations sans interroger le portail. **Actualiser les relevés** permet une lecture manuelle, y compris des corrections récentes et des finances activées. Attendez au moins cinq minutes après une synchronisation. Après un échec, les essais automatiques sont progressivement espacés et le bouton respecte le délai de reprise. La prochaine synchronisation affichée est indicative et suppose que l’interrogation automatique reste activée.
 
+Le capteur **Dernière synchronisation réussie** conserve son horodatage pendant une panne. Son attribut `sync_status` indique le résultat du dernier essai (`ok`, `failed` ou `reauth`). Lorsqu’il est disponible, `manual_available_at` indique en UTC à partir de quand réessayer manuellement. Ce délai est distinct de la prochaine synchronisation automatique. En cas de demande de reconnexion, ouvrez la notification de réauthentification dans Home Assistant.
+
 Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
 
 Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.

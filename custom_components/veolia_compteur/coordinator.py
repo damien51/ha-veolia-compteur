@@ -136,6 +136,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._manual_rates = self._rate_settings()
         self._backoff = Backoff.for_entry(hass, entry.entry_id)
         self._manual_after = 0.0
+        self._manual_available_at: datetime | None = None
         self._manual = False
         self._polling = False
         self._blocked = False
@@ -179,19 +180,37 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         else:
             self.async_update_listeners()
 
-    async def async_request_refresh(self) -> None:
-        """Coalesce requests from the button and Home Assistant entity updates."""
+    @property
+    def sync_attributes(self) -> dict[str, str]:
+        """Only publish local state and a deadline, never provider errors."""
         if self._blocked:
-            raise HomeAssistantError("Réauthentification Veolia requise")
+            return {"sync_status": "reauth"}
+        attrs = {"sync_status": "ok" if self.last_update_success else "failed"}
+        if self._manual_available_at is not None:
+            attrs["manual_available_at"] = self._manual_available_at.isoformat()
+        return attrs
+
+    async def async_request_refresh(self) -> None:
+        """Explain a refused manual request without exposing provider messages."""
+        if self._blocked:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="refresh_reauth")
         now = monotonic()
-        if now < self._backoff.retry_at:
-            raise HomeAssistantError("Nouvel essai Veolia différé")
-        if self._manual or self._polling or now < self._manual_after:
-            raise HomeAssistantError("Actualisation Veolia récente ou en cours")
+        if self._manual or self._polling:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="refresh_busy")
+        delay = ceil(max(self._backoff.retry_at, self._manual_after) - now)
+        if delay > 0:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="refresh_wait",
+                translation_placeholders={"seconds": str(delay)},
+            )
         self._manual = True
         try:
-            # Core serializes this with first and scheduled refreshes.
+            # Core may report a failed refresh through last_update_success.
             await self.async_refresh()
+            if self._blocked:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="refresh_reauth")
+            if not self.last_update_success:
+                raise HomeAssistantError(translation_domain=DOMAIN, translation_key="refresh_failed")
         finally:
             self._manual = False
 
@@ -373,7 +392,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             raise UpdateFailed("Synchronisation Veolia différée", retry_after=delay + 1) from None
         finally:
             self._polling = False
-            self._manual_after = monotonic() + MANUAL_COOLDOWN
+            now = monotonic()
+            self._manual_after = now + MANUAL_COOLDOWN
+            # Keep monotonic time for enforcement and a stable UTC instant for the UI.
+            delay = ceil(max(self._manual_after, self._backoff.retry_at) - now)
+            self._manual_available_at = dt_util.now().astimezone(UTC) + timedelta(seconds=delay)
         self._backoff.success(self.hass, self.entry.entry_id)
         self._set_delay()
         return data
