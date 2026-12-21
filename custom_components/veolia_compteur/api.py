@@ -476,7 +476,7 @@ class SubscriptionClient:
                 self._allow_reconnect()
                 if await self._verify() != account:
                     self.auth.clear()
-                    raise ApiError("Contrat Veolia modifié pendant la synchronisation")
+                    raise ApiError("Contrat Veolia modifié pendant la synchronisation") from None
                 self._contract = account
             except (ClientError, TimeoutError, OSError, ValueError):
                 raise ApiError("Téléchargement des relevés Veolia impossible") from None
