@@ -129,7 +129,12 @@ Pour un mois à prix variable, le coût mensuel et le coût annuel utilisent les
 
 ## Aide et confidentialité
 
-L’intégration utilise la bibliothèque [veolia-api de Jezza34000](https://github.com/Jezza34000/veolia-api) et les services de l’espace client. Une évolution du portail peut interrompre la connexion. Les identifiants sont enregistrés dans la configuration de Home Assistant pour les synchronisations avec Veolia.
+Depuis la v1.14.0, l’intégration utilise son propre client de lecture du portail national, avec `aiohttp` fourni par Home Assistant. Merci à [Jezza34000 pour veolia-api](https://github.com/Jezza34000/veolia-api), la bibliothèque utilisée jusqu’à la v1.13.0. Une évolution du portail peut interrompre la connexion.
+
+- Les identifiants restent enregistrés dans la configuration de Home Assistant. Le client les envoie uniquement au service d’authentification Amazon Cognito du portail. Les relevés sont demandés au service Veolia. Les deux destinations sont fixes, les certificats HTTPS sont vérifiés et les redirections sont refusées.
+- Chaque abonnement dispose de sa propre session sans cookies. Seul le jeton d’accès est réutilisé, uniquement en mémoire, jusqu’à une marge avant son expiration. Un redémarrage ou le déchargement de l’entrée met fin à cette réutilisation. Les jetons d’identité et de renouvellement ne sont pas conservés.
+- Chaque synchronisation vérifie l’abonnement et le contrat, même avec une session valide. Si une lecture reçoit un refus HTTP 401, une seule reconnexion est autorisée. La période interrompue est relue uniquement si le même contrat et le même compteur sont retrouvés.
+- Si le portail exige une vérification supplémentaire, la connexion s’arrête. Consultez votre espace client. L’intégration ne traite pas les codes de vérification.
 
 Si la connexion échoue, vérifiez l’accès au portail national et les éventuelles demandes de vérification sur le site. Pour [signaler un problème](https://github.com/damien51/ha-veolia-compteur/issues), indiquez les versions de Home Assistant et de l’intégration. Masquez vos identifiants, numéros de contrat et de compteur, et toute donnée personnelle.
 

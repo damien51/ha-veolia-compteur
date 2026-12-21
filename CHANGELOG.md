@@ -1,3 +1,21 @@
+# Veolia Compteur v1.14.0 — Client indépendant et sessions isolées
+
+- Le client intégré remplace `veolia-api`. Il utilise `aiohttp`, déjà fourni par Home Assistant.
+- Une session sans cookies par abonnement. Le jeton d’accès reste en mémoire et peut être réutilisé avant son expiration. Les détails du contrat sont vérifiés à chaque synchronisation.
+- Destinations HTTPS fixes, vérification des certificats, refus des redirections, limitation de la taille des réponses et arrêt en cas de vérification supplémentaire requise.
+- Les données de connexion sont exclues des messages d’erreur du client. L’assistant de configuration libère sa session dès la fin du contrôle.
+
+**Mise à jour :** sauvegardez Home Assistant avant installation et redémarrez-le après la mise à jour. Les entrées, tarifs, entités et statistiques ne nécessitent aucune migration.
+
+# Veolia Compteur v1.13.0 — Connexion et reprise automatique
+
+- Une panne du service d’authentification, une réponse incomplète ou une session expirée ne déclenchent plus à elles seules une demande de mot de passe.
+- En cas de refus HTTP 401 pendant une lecture, l’intégration se reconnecte une seule fois par synchronisation. Elle vérifie l’abonnement, le compteur, le point de service et la date du contrat avant de reprendre la période interrompue.
+- Les réponses HTTP 429 reportent la synchronisation selon `Retry-After` (secondes ou date HTTP, entre une seconde et un jour). À défaut d’indication exploitable, le délai est de cinq minutes. Le bouton d’actualisation respecte aussi cette pause.
+- Le transport HTTP de l’intégration évite la journalisation des en-têtes, des corps de requête et des messages bruts du service, y compris au niveau débogage. L’authentification repose toujours sur `veolia-api` 2.1.1.
+
+**Mise à jour :** sauvegardez Home Assistant avant installation, puis redémarrez-le. Les entités, tarifs et statistiques existants ne nécessitent aucune migration.
+
 # Veolia Compteur v1.12.0 — Alertes, multi-abonnements et statistiques avancées
 
 Cette publication regroupe les développements 1.10, 1.11 et 1.12 depuis la [v1.9.0](https://github.com/damien51/ha-veolia-compteur/releases/tag/v1.9.0). La mise à jour est directe. Chaque compteur dispose de **19 nouvelles entités** : 3 alertes et 16 capteurs de statistiques, soit 55 entités au total.
