@@ -1,3 +1,12 @@
+# Veolia Compteur v1.17.1 — Correctifs de configuration, finances et relevés
+
+- **Tarifs (options)** : effacer le prix au m³ ou l’abonnement annuel dans les paramètres supprime bien le tarif de base enregistré, et l’édition d’un tarif daté redirige proprement vers le menu si la date ou le tarif de base manque.
+- **Finances facultatives** : en cas d’erreur transitoire (`TimeoutError`, `ApiError` ou limitation de débit), la collecte financière n’est plus marquée comme terminée pour la journée et est retentée dès la synchronisation suivante une fois le délai expiré.
+- **Délai du relevé** : le capteur `reading_delay` reste disponible pendant une panne de connexion tant que des données sont connues, en cohérence avec `reading_overdue`.
+- **Alignement du dernier relevé** : la date et le volume journaliers restent alignés avec l’historique conservé lorsqu’un jour récent est temporairement omis ou reconstitué par l’audit, tout en continuant de rejeter une réponse journalière vide.
+- **Validation des alertes et flux** : validation sécurisée des dates d’absence ISO, conversion de `leak_days` en entier et initialisation par défaut de l’état interne des flux de configuration.
+- **Qualité et CI** : ajout de la suite de 110 tests unitaires, des contrôles de parité des traductions et de Ruff dans le workflow de validation GitHub Actions.
+
 # Veolia Compteur v1.17.0 — Vérification, synchronisation et prix annuels
 
 - Saisie du code de vérification dans Home Assistant à l’ajout ou à la réauthentification. Suspension des connexions automatiques lorsqu’une intervention est nécessaire.
