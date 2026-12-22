@@ -204,8 +204,9 @@ def plan(data) -> tuple[Instalment, ...]:
 
 def _schedule(items, today):
     active = [item for item in items if item.status != "excluded"]
-    paid = [item for item in active if item.status == "paid"]
-    future = [item for item in active if item.status != "paid" and item.day >= today]
+    # Veolia can flag an instalment as paid before its debit date: it stays upcoming until then.
+    paid = [item for item in active if item.status == "paid" and item.day <= today]
+    future = [item for item in active if item.day > today or (item.day == today and item.status != "paid")]
     total = sum((item.amount for item in active), Decimal(0))
     confirmed = sum((item.amount for item in paid), Decimal(0))
     common = Counter(item.amount for item in active).most_common(2)
