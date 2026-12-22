@@ -92,6 +92,19 @@ package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components
 selectors = MagicMock()
 selectors.SelectSelectorConfig = dict
 selectors.SelectSelector = lambda config: config
+class StoreHost:
+    """Accept saves without touching the disk."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __class_getitem__(cls, item):
+        return cls
+
+    async def async_save(self, data):
+        pass
+
+
 schemas = SimpleNamespace(Schema=dict, Secret=str, Optional=str,
                           Required=lambda key, default=None: (key, default))
 with patch.dict(sys.modules, {
@@ -117,6 +130,7 @@ with patch.dict(sys.modules, {
     ),
     "homeassistant.helpers.aiohttp_client": SimpleNamespace(async_create_clientsession=None),
     "homeassistant.helpers.device_registry": SimpleNamespace(DeviceInfo=dict),
+    "homeassistant.helpers.storage": SimpleNamespace(Store=StoreHost),
     "homeassistant.util": SimpleNamespace(dt=MagicMock()),
     "homeassistant.helpers.selector": selectors,
     "homeassistant.helpers.update_coordinator": SimpleNamespace(
@@ -807,7 +821,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(logs.output), 2)
         self.assertNotIn("private", str(logs.output))
 
-    async def test_reading_delay_available_during_outage(self):
+    async def test_readings_stay_available_during_outage(self):
         meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
         entities = []
         await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
@@ -817,9 +831,11 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(by_key["reading_delay"].available)
         self.assertTrue(by_key["last_sync"].available)
         self.assertTrue(by_key["water_price"].available)
-        self.assertFalse(by_key["daily"].available)
+        self.assertTrue(by_key["daily"].available)
+        self.assertFalse(by_key["next_sync"].available)
         meter.data = None
         self.assertFalse(by_key["reading_delay"].available)
+        self.assertFalse(by_key["daily"].available)
 
     def test_schedule_distribution_legacy_preferences_and_dst(self):
         self.assertEqual(polling.interval_hours({}), 6)

@@ -22,6 +22,7 @@ from homeassistant.components.recorder.statistics import async_add_external_stat
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from custom_components.veolia_compteur.api import COGNITO_URL
@@ -62,10 +63,13 @@ class Veolia:
         self.contract_start = contract_start
         self.litres = {}
         self.down = False
+        self.refuses_login = False
         self.totals_status = {}  # HTTP status by year, instead of the yearly totals.
 
     def post(self, url, **kwargs):
         assert url == COGNITO_URL
+        if self.refuses_login:
+            return Response(400, {"__type": "NotAuthorizedException", "message": "Incorrect username or password."})
         return Response(200, {"AuthenticationResult": {"AccessToken": "simulated", "ExpiresIn": 3600}})
 
     def get(self, url, *, params=None, **kwargs):
@@ -373,6 +377,120 @@ class CoreHistory(IsolatedAsyncioTestCase):
         self.assertIs(self.entry.state, ConfigEntryState.LOADED)
         await self._assert_history(WATER, self.veolia.litres)
         await self._assert_history(COST, self._costs(4, 365))
+
+    def _states(self):
+        """Every enabled entity of the meter, by its stable key."""
+        registry = er.async_get(self.hass)
+        return {
+            item.unique_id.removeprefix("90001_"): self.hass.states.get(item.entity_id)
+            for item in er.async_entries_for_config_entry(registry, self.entry.entry_id)
+        }
+
+    @property
+    def _saved(self):
+        return Path(self.config_dir) / ".storage" / f"{DOMAIN}.{self.entry.entry_id}"
+
+    async def _restart_during_outage(self, today):
+        self.today = today
+        self.veolia.down = True
+        with self.assertLogs("custom_components.veolia_compteur.coordinator", "ERROR"):
+            await self._restart()
+        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
+        self.assertIs(self.entry.runtime_data.last_update_success, False)
+
+    async def test_restart_during_an_outage_keeps_the_last_readings(self):
+        self.veolia.contract_start = date(2026, 1, 1)
+        self._publish(date(2026, 1, 1), date(2026, 3, 18))
+        await self._add_meter()
+        await self._set_price(4, 365)
+        before = self._states()
+        self.assertEqual(before["daily"].state, str(float(self.veolia.litres[date(2026, 3, 18)])))
+        saved = self._saved.read_text()
+        for private in (*CREDENTIALS.values(), "90001", "METER", "PDS", "simulated"):
+            self.assertNotIn(private, saved)
+
+        await self._restart_during_outage(self.today)
+        after = self._states()
+        self.assertEqual(after.keys(), before.keys())
+        for key, state in before.items():
+            if key not in ("next_sync", "last_sync", "refresh"):
+                self.assertEqual((state.state, state.attributes), (after[key].state, after[key].attributes), key)
+        self.assertEqual(after["next_sync"].state, "unavailable")
+        self.assertEqual(after["last_sync"].state, before["last_sync"].state)
+        self.assertEqual(after["last_sync"].attributes["sync_status"], "failed")
+
+        # A tariff edit still works on the restored days, without a sync.
+        await self._set_price(5, 365)
+        await self._assert_history(COST, self._costs(5, 365))
+        await self._assert_history(WATER, self.veolia.litres)
+
+        self.veolia.down = False
+        self._publish(date(2026, 3, 19), date(2026, 3, 20))
+        self.entry.runtime_data._backoff.retry_at = 0
+        await self._sync(date(2026, 3, 21))
+        self.assertEqual(self._states()["last_sync"].attributes["sync_status"], "ok")
+        self.assertEqual(self._states()["daily"].state, str(float(self.veolia.litres[date(2026, 3, 20)])))
+        await self._assert_history(WATER, self.veolia.litres)
+        await self._assert_history(COST, self._costs(5, 365))
+
+    async def test_restored_totals_expire_with_their_month(self):
+        self.veolia.contract_start = date(2026, 1, 1)
+        self._publish(date(2026, 1, 1), date(2026, 3, 18))
+        await self._add_meter()
+        daily = self._states()["daily"].state
+        await self._restart_during_outage(date(2026, 4, 2))
+        states = self._states()
+        self.assertEqual((states["daily"].state, states["reading_delay"].state), (daily, "15"))
+        self.assertEqual(states["reading_overdue"].state, "on")
+        # March was incomplete at the last sync: it must not become "last month".
+        for key in ("monthly", "yearly", "previous_month", "forecast_month", "max_month"):
+            self.assertEqual(states[key].state, "unknown", key)
+
+    async def test_refused_login_at_restart_keeps_readings_and_asks_to_sign_in(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        daily = self._states()["daily"].state
+        self.veolia.refuses_login = True
+        with self.assertLogs("custom_components.veolia_compteur.coordinator", "ERROR"):
+            await self._restart()
+        self.assertEqual(self._states()["daily"].state, daily)
+        self.assertEqual(self._states()["last_sync"].attributes["sync_status"], "reauth")
+        flow, = self.hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+        self.assertEqual(flow["context"]["source"], "reauth")
+
+        self.veolia.refuses_login = False
+        result = await self.hass.config_entries.flow.async_configure(flow["flow_id"], {
+            key: CREDENTIALS[key] for key in ("email", "password")
+        })
+        self.assertEqual(result["reason"], "reauth_successful")
+        await self._settle()
+        self.assertEqual(self._states()["last_sync"].attributes["sync_status"], "ok")
+
+    async def test_unusable_saved_readings_are_ignored(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        saved = json.loads(self._saved.read_text())
+        for change in ({"daily": None}, {"day": "?"}, {"synced": 3}):
+            with self.subTest(change=change):
+                self.veolia.down = False
+                self._saved.write_text(json.dumps({**saved, "data": {**saved["data"], **change}}))
+                self.veolia.down = True
+                with self.assertLogs("custom_components.veolia_compteur.coordinator", "WARNING"):
+                    await self._restart()
+                self.assertIs(self.entry.state, ConfigEntryState.SETUP_RETRY)
+        self.veolia.down = False
+        await self._restart()
+        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
+        await self._assert_history(WATER, self.veolia.litres)
+
+    async def test_removing_the_meter_deletes_its_saved_readings(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        path = self._saved
+        self.assertTrue(path.exists())
+        await self.hass.config_entries.async_remove(self.entry.entry_id)
+        await self._settle()
+        self.assertFalse(path.exists())
 
     async def test_reading_older_than_the_correction_window_waits_for_a_restart(self):
         """Automatic syncs only reread the last 35 days, as documented in the README."""

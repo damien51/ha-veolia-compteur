@@ -1,3 +1,13 @@
+# Veolia Compteur v1.20.0 — Relevés conservés pendant une panne
+
+- Si Veolia est en panne ou demande une reconnexion, les derniers relevés, coûts et alertes restent affichés, y compris après un redémarrage de Home Assistant. Un mois incomplet n’est jamais présenté comme complet.
+- **À vérifier dans vos automatisations :** ces capteurs ne passent plus à « indisponible » pendant une panne. Utilisez l’attribut `sync_status` du capteur **Dernière synchronisation réussie** pour détecter un échec.
+- Les factures, les mensualités et la prochaine synchronisation restent indisponibles jusqu’à la reprise. Après un redémarrage pendant la panne, les prévisions utilisent le tarif manuel.
+- Les relevés sont enregistrés dans le dossier `.storage` de Home Assistant, sans identifiant, numéro d’abonnement ni facture. Le fichier est supprimé avec l’entrée du compteur.
+- Le délai avant une nouvelle actualisation manuelle n’est plus parfois trop long d’une seconde.
+
+La conservation commence à la première synchronisation réussie après la mise à jour. Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.19.0 — Factures ignorées et changements de prix
 
 - Une facture d’eau illisible, en double sans référence distincte ou publiée en versions contradictoires ne masque plus les autres. Seule la facture en cause est ignorée.

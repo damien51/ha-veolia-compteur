@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -36,7 +37,9 @@ from .const import (
     DOMAIN,
     HISTORY_MONTHS,
 )
-from .models import MeterData, month_start, parse_readings, restore_dates, tariff_on, usage_alerts
+from .models import (
+    MeterData, month_start, parse_readings, restore_dates, snapshot_rows, tariff_on, usage_alerts,
+)
 from .polling import MANUAL_COOLDOWN, Backoff, interval_hours, next_delay, retry_delay
 from .portals import PORTALS
 from .statistics import async_previous, async_restore_dates, async_store, async_store_costs, statistic_id
@@ -55,6 +58,11 @@ def _api_errors() -> Iterator[None]:
         raise UpdateFailed(str(exc), retry_after=exc.retry_after) from None
     except TimeoutError:
         raise UpdateFailed("Délai de réponse Veolia dépassé") from None
+
+
+def snapshot_store(hass: HomeAssistant, entry_id: str) -> Store[dict]:
+    """The last successful sync's readings, without account or billing details."""
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}", private=True, atomic_writes=True)
 
 
 def _session(hass: HomeAssistant, *, auto_cleanup: bool):
@@ -129,6 +137,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             auth=sessions.claim(hass, entry.unique_id, entry.data),
         )
         entry.async_on_unload(self._client.clear_credentials)
+        self._store = snapshot_store(hass, entry.entry_id)
+        self._snapshot: dict | None = None
         self._volumes: dict[date, float] = {}
         self._months: dict[date, list[dict]] = {}
         self._prior_months: tuple[date, list[dict]] | None = None
@@ -159,6 +169,34 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             manufacturer="Veolia",
             name=entry.title,
         )
+
+    async def async_restore(self) -> bool:
+        """Rebuild the last successful sync, for a restart while Veolia is unreachable."""
+        if self.entry.data.get("restore_reading_dates"):
+            return False
+        try:
+            if (saved := await self._store.async_load()) is None:
+                return False
+            synced = datetime.fromisoformat(saved["synced"])
+            # Keep the sync's own calendar day: totals it did not cover must expire, as
+            # they do without a restart, instead of passing for a complete later month.
+            synced_day = date.fromisoformat(saved["day"])
+            first_day = date.fromisoformat(saved["contract_start"])
+            recorded = await async_previous(self.hass, statistic_id(str(self.entry.unique_id)))
+            data, volumes = parse_readings(
+                saved["daily"], saved["monthly"], max(first_day, month_start(synced_day, HISTORY_MONTHS - 1)),
+                synced_day, contract_start=first_day, recorded=recorded,
+            )
+        except (AttributeError, HomeAssistantError, KeyError, NotImplementedError, TypeError, ValueError):
+            _LOGGER.warning("Derniers relevés Veolia enregistrés illisibles, ils sont ignorés")
+            return False
+        if synced.tzinfo is None or (data.reading_date is None and data.index_date is None):
+            return False
+        self._volumes = {day: row[0] for day, row in recorded.items() if day <= synced_day}
+        self._volumes.update(volumes)
+        self.data = data
+        self.last_update_success_time = synced
+        return True
 
     @property
     def consecutive_failures(self) -> int:
@@ -414,10 +452,14 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             now = monotonic()
             self._manual_after = now + MANUAL_COOLDOWN
             # Keep monotonic time for enforcement and a stable UTC instant for the UI.
-            delay = ceil(max(self._manual_after, self._backoff.retry_at) - now)
+            # Rounding first: (now + 300) - now may exceed 300 by a float error.
+            delay = ceil(round(max(self._manual_after, self._backoff.retry_at) - now, 3))
             self._manual_available_at = dt_util.now().astimezone(UTC) + timedelta(seconds=delay)
         self._backoff.success(self.hass, self.entry.entry_id)
         self._set_delay()
+        if self._snapshot is not None:
+            # Store logs a failed write itself: the readings are still good to show.
+            await self._store.async_save(self._snapshot)
         return data
 
     def auth_report(self) -> dict:
@@ -505,6 +547,12 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             raise UpdateFailed("Aucun relevé journalier communiqué par Veolia")
         self._months = months
         self._correction_day = today
+        self._snapshot = {
+            "synced": dt_util.utcnow().isoformat(),
+            "day": today.isoformat(),
+            "contract_start": first_day.isoformat(),
+            **snapshot_rows(daily, monthly),
+        }
         if migrating:
             if not volumes:
                 raise UpdateFailed("Migration en attente de volumes journaliers")
