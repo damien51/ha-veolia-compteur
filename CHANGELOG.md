@@ -1,3 +1,9 @@
+# Veolia Compteur v1.18.1 — Tests avec Home Assistant Core
+
+GitHub Actions vérifie les plateformes avec Home Assistant Core et Recorder, notamment l’activation facultative des finances, le bouton d’actualisation et les identifiants des statistiques.
+
+Ces contrôles sont obligatoires avant fusion sur `main`. Aucun changement fonctionnel dans Home Assistant. Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.18.0 — Confidentialité, cumuls et synchronisation
 
 - Le capteur de dernière synchronisation expose le résultat du dernier essai et l’heure possible de reprise manuelle. Les erreurs du bouton d’actualisation sont traduites en français et en anglais.
