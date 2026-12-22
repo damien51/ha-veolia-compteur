@@ -1,3 +1,12 @@
+# Veolia Compteur v1.18.2 — Synchronisation au changement d’année
+
+- En janvier, l’absence de totaux Veolia pour la nouvelle année (réponse 404) ne bloque plus la synchronisation. Les relevés journaliers, l’historique d’eau et les coûts continuent d’être importés.
+- Les cumuls du mois et de l’année, leurs coûts et les prévisions restent inconnus jusqu’aux premiers totaux, sans jamais être comptés comme zéro.
+- Les autres erreurs de Veolia restent signalées. À partir du 1er février, une réponse 404 sur les totaux annuels est de nouveau traitée comme une erreur.
+- Nouveaux tests de l’historique du tableau Énergie dans un vrai Home Assistant.
+
+Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.18.1 — Tests avec Home Assistant Core
 
 GitHub Actions vérifie les plateformes avec Home Assistant Core et Recorder, notamment l’activation facultative des finances, le bouton d’actualisation et les identifiants des statistiques.
