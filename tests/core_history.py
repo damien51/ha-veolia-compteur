@@ -60,6 +60,7 @@ class Veolia:
         self.contract_start = contract_start
         self.litres = {}
         self.down = False
+        self.totals_status = {}  # HTTP status by year, instead of the yearly totals.
 
     def post(self, url, **kwargs):
         assert url == COGNITO_URL
@@ -83,6 +84,8 @@ class Veolia:
                 for day, value in self.litres.items() if (day.year, day.month) == (year, month)
             ])
         assert path == "consommations/90001/mensuelles", path
+        if year in self.totals_status:
+            return Response(self.totals_status[year])
         totals = {}
         for day, value in self.litres.items():
             if day.year == year:
@@ -369,6 +372,60 @@ class CoreHistory(IsolatedAsyncioTestCase):
         await self._sync(date(2026, 3, 16))
         await self._assert_history(WATER, self.veolia.litres)
         await self._assert_history(COST, self._costs(4, 365))
+
+    async def test_new_year_without_yearly_totals(self):
+        """The provider may answer 404 until the new year has its first totals."""
+        self.veolia.contract_start = date(2026, 10, 1)
+        self._publish(date(2026, 10, 1), date(2026, 12, 30))
+        self.today = date(2026, 12, 31)
+        await self._add_meter()
+        await self._set_price(4, 365)
+
+        self.veolia.totals_status[2027] = 404
+        self._publish(date(2026, 12, 31), date(2026, 12, 31))
+        await self._sync(date(2027, 1, 1))
+        await self._assert_history(WATER, self.veolia.litres)
+        await self._assert_history(COST, self._costs(4, 365))
+        data = self.entry.runtime_data.data
+        self.assertEqual(data.reading_date, date(2026, 12, 31))
+        self.assertEqual((data.monthly, data.yearly, data.missing_months), (None, None, (1,)))
+        for period in ("monthly", "yearly"):
+            self.assertIsNone(data.estimated_cost(period, 4, 365))
+        december = sum(v for d, v in self.veolia.litres.items() if d.month == 12) / 1000
+        self.assertAlmostEqual(data.advanced["previous_month"][0], december)
+        self.assertEqual(self.entry.runtime_data.forecasts, {})
+
+        # Daily readings may come first: the totals stay unknown, not partial or zero.
+        self._publish(date(2027, 1, 1), date(2027, 1, 2))
+        self.today = date(2027, 1, 3)
+        await self._restart()
+        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
+        await self._assert_history(WATER, self.veolia.litres)
+        await self._assert_history(COST, self._costs(4, 365))
+        data = self.entry.runtime_data.data
+        self.assertEqual((data.monthly, data.yearly), (None, None))
+        self.assertIs(data.audit["consistency_problem"], True)
+
+        del self.veolia.totals_status[2027]
+        await self._sync(date(2027, 1, 4))
+        january = sum(v for d, v in self.veolia.litres.items() if d.year == 2027) / 1000
+        self.assertAlmostEqual(self.entry.runtime_data.data.yearly, january)
+
+    async def test_missing_yearly_totals_are_an_error_outside_january(self):
+        for today, status in ((date(2027, 1, 31), 503), (date(2027, 2, 1), 404)):
+            with self.subTest(today=today, status=status):
+                self.veolia.contract_start = date(2026, 12, 1)
+                self.veolia.litres.clear()
+                self.veolia.totals_status.clear()
+                self._publish(date(2026, 12, 1), today - timedelta(days=2))
+                self.today = today - timedelta(days=1)
+                await self._add_meter()
+                self.veolia.totals_status[2027] = status
+                with self.assertLogs("custom_components.veolia_compteur.coordinator", "ERROR"):
+                    await self._sync(today, success=False)
+            await self.hass.config_entries.async_remove(self.entry.entry_id)
+            get_instance(self.hass).async_clear_statistics([WATER, COST])
+            await self._settle()
 
     async def test_migration_from_shifted_dates(self):
         """Version 1.7.1 stored each volume one day early."""

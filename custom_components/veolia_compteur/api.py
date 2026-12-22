@@ -434,7 +434,9 @@ class SubscriptionClient:
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError):
             raise ApiError("Réponse du compte Veolia incomplète") from None
 
-    async def consumption(self, year: int, month: int | None = None) -> list[dict[str, Any]]:
+    async def consumption(
+        self, year: int, month: int | None = None, *, may_be_missing: bool = False,
+    ) -> list[dict[str, Any]]:
         """Retry only the failed period, keeping its subscription and service point."""
         account = self.account_data
         key = str(account.id_abonnement)
@@ -447,7 +449,7 @@ class SubscriptionClient:
         }
         if month is not None:
             params["mois"] = str(month)
-        rows = await self._protected_read(path, params, archive=month is not None)
+        rows = await self._protected_read(path, params, archive=month is not None or may_be_missing)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ApiError("Format des relevés Veolia inattendu")
         return rows

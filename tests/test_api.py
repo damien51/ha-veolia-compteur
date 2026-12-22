@@ -462,6 +462,15 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(api.ApiError):
                 await meter.consumption(2026)
 
+    async def test_only_a_missing_new_year_is_tolerated(self):
+        meter = client(*login(), Response(404), *(Response(status) for status in (403, 429, 503)), Response(200, {}))
+        await meter.connect("demo")
+        self.assertEqual(await meter.consumption(2027, may_be_missing=True), [])
+        for _ in range(4):
+            with self.assertRaises(api.ApiError):
+                await meter.consumption(2027, may_be_missing=True)
+        self.assertFalse(meter.session.responses)
+
     async def test_debug_and_errors_exclude_sensitive_fields(self):
         marker = uuid4().hex
         meter = client(*login(), Response(503, {"message": marker}))

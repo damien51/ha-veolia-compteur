@@ -577,7 +577,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         coordinator.dt_util.now.return_value = datetime(2027, 1, 1, 8, tzinfo=UTC)
         await meter.async_refresh()
         reads.assert_any_await(2026)
-        reads.assert_any_await(2027)
+        reads.assert_any_await(2027, may_be_missing=True)
 
     async def test_interval_change_updates_next_sync_without_changing_last_success(self):
         meter = coordinator.VeoliaCoordinator(self.hass, self.entry)
