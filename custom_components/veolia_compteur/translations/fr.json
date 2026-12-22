@@ -157,7 +157,10 @@
     "sensor": {
       "invoice_amount": {"name": "Dernière facture TTC"},
       "invoice_date": {"name": "Date de la dernière facture"},
-      "invoiced_year": {"name": "Montant facturé cette année"},
+      "invoiced_year": {
+        "name": "Montant facturé cette année",
+        "state_attributes": {"ignored_invoices": {"name": "Factures d’eau ignorées"}}
+      },
       "invoiced_previous_year": {"name": "Montant facturé année précédente"},
       "billed_volume": {"name": "Dernier volume facturé"},
       "billed_index": {"name": "Dernier index facturé"},
@@ -181,6 +184,7 @@
             "state": {
               "no_data": "Aucune période disponible",
               "unmatched": "Facture ou période sans correspondance",
+              "ignored_invoice": "Facture ignorée, résultats incomplets",
               "ambiguous": "Correspondances multiples ou périodes qui se chevauchent",
               "invalid_dates": "Dates incohérentes ou futures",
               "non_positive": "Avoir, montant nul ou volume nul"
@@ -200,6 +204,7 @@
             "state": {
               "no_data": "Aucune période disponible",
               "unmatched": "Facture ou période sans correspondance",
+              "ignored_invoice": "Facture ignorée, résultats incomplets",
               "ambiguous": "Correspondances multiples ou périodes qui se chevauchent",
               "invalid_dates": "Dates incohérentes ou futures",
               "non_positive": "Avoir, montant nul ou volume nul"

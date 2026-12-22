@@ -764,6 +764,49 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(meter._client.finance.await_count, 3)
         self.assertIsNone(meter._finance_fetch_day)
 
+    async def test_unreadable_finances_warn_once_without_private_data(self):
+        self.entry.options = {"finances": True}
+        meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        coordinator.dt_util.now.return_value = datetime(2026, 6, 18, 8, tzinfo=UTC)
+        meter._fetch_meter = AsyncMock(return_value=SimpleNamespace(daily_volumes={}))
+        good = {"code_document": "CFAEAU", "date_emission": "2025-05-04", "montant_facture_ttc": 71.25}
+        bad = {**good, "date_emission": "2026-05-04", "montant_facture_ttc": "private-5432", "cle_document": "secret"}
+
+        no_plan = {"prelevements_echeancier": []}
+
+        async def sync(*results):
+            meter._finance_fetch_day = None
+            meter._client.finance = AsyncMock(side_effect=results)
+            await meter.async_refresh()
+
+        with self.assertLogs(coordinator.__name__, "WARNING") as logs:
+            await sync([good, bad], [], no_plan)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("1 facture", logs.output[0])
+        for private in ("5432", "71", "2025", "2026", "secret", "demo"):
+            self.assertNotIn(private, logs.output[0])
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        by_key = {entity.entity_description.key: entity for entity in entities}
+        self.assertIsNone(by_key["invoiced_year"].native_value)
+        self.assertEqual(by_key["invoiced_year"].extra_state_attributes["ignored_invoices"], 1)
+        self.assertEqual(float(by_key["invoiced_previous_year"].native_value), 71.25)
+
+        with self.assertNoLogs(coordinator.__name__, "WARNING"):
+            await sync([good, bad], [], no_plan)
+        with self.assertLogs(coordinator.__name__, "WARNING") as logs:
+            await sync([good, bad, bad | {"cle_document": "other"}], [{"private": 1}], TimeoutError())
+        self.assertEqual(len(logs.output), 3)
+        self.assertNotIn("private", str(logs.output))
+        with self.assertNoLogs(coordinator.__name__, "WARNING"):
+            await sync([good, bad, bad | {"cle_document": "other"}], [{"private": 1}], TimeoutError())
+            await sync([good], [], no_plan)
+        # A new failure after a recovery is worth a new message.
+        with self.assertLogs(coordinator.__name__, "WARNING") as logs:
+            await sync([good, bad], [], api.ApiError("private"))
+        self.assertEqual(len(logs.output), 2)
+        self.assertNotIn("private", str(logs.output))
+
     async def test_reading_delay_available_during_outage(self):
         meter = self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
         entities = []

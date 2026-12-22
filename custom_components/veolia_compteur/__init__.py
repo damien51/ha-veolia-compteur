@@ -44,7 +44,7 @@ async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> Non
     coordinator.invalidate_calculations()
     coordinator.reschedule()
     if coordinator.manual_rates_changed():
-        await coordinator.async_update_costs(coordinator.data.contract_start)
+        await coordinator.async_update_costs(coordinator.data.contract_start, rewrite=True)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:

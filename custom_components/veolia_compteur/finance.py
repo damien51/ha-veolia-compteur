@@ -61,6 +61,30 @@ class Invoice:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class Ignored:
+    """An invoice left out of the figures. Without an issue date it may affect any of them."""
+    issued: date | None
+    closed: date | None  # Earliest end of the period it may bill.
+
+    def may_price(self, year) -> bool:
+        if self.issued is None:
+            return True
+        first, last = sorted((self.closed.year, self.issued.year))
+        return first <= year <= last
+
+
+class Invoices(tuple):
+    """Readable invoices by issue date, along with those that had to be left out."""
+
+    ignored: tuple[Ignored, ...]
+
+    def __new__(cls, items=(), ignored=()):
+        self = super().__new__(cls, items)
+        self.ignored = tuple(ignored)
+        return self
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class Period:
     end: date
     start: date | None
@@ -75,34 +99,70 @@ class Instalment:
     status: str
 
 
-def invoices(data) -> tuple[Invoice, ...]:
+def _invoice(row) -> Invoice:
+    return Invoice(
+        _day(row.get("date_emission")),
+        _number(row.get("montant_facture_ttc"), money=True, signed=True),
+        _day(row["date_facturation_precedente"]) if row.get("date_facturation_precedente") else None,
+        _day(row["date_facturation"]) if row.get("date_facturation") else None,
+    )
+
+
+def _before(day, days) -> date:
+    return date.fromordinal(max(1, day.toordinal() - days))
+
+
+def _ignored(row) -> Ignored:
+    """Keep the dates that tell which results the invoice could have changed."""
+    try:
+        issued = _day(row.get("date_emission"))
+    except ValueError:
+        return Ignored(None, None)
+    try:
+        end = _day(row["date_facturation"]) if row.get("date_facturation") else None
+    except ValueError:
+        return Ignored(issued, _before(issued, 366))
+    return Ignored(issued, end or _before(issued, ISSUE_WINDOW))
+
+
+def _doubtful(items) -> Ignored:
+    """One document whose readable versions cannot be told apart or disagree."""
+    if len({item.issued for item in items}) > 1:
+        return Ignored(None, None)
+    return Ignored(items[0].issued, min(item.end or _before(item.issued, ISSUE_WINDOW) for item in items))
+
+
+def invoices(data) -> Invoices:
     """Keep actual water invoices only. Discard temporary deduplication keys."""
-    seen = {}
-    identified: dict[Invoice, bool] = {}
-    result = []
+    versions = defaultdict(set)
+    anonymous, ignored, result = [], [], []
     for row in _rows(data):
         if row.get("code_document") != "CFAEAU":
             continue
-        item = Invoice(
-            _day(row.get("date_emission")),
-            _number(row.get("montant_facture_ttc"), money=True, signed=True),
-            _day(row["date_facturation_precedente"]) if row.get("date_facturation_precedente") else None,
-            _day(row["date_facturation"]) if row.get("date_facturation") else None,
-        )
+        try:
+            item = _invoice(row)
+        except ValueError:
+            ignored.append(_ignored(row))
+            continue
         key = row.get("cle_document")
-        has_key = isinstance(key, str) and bool(key.strip())
-        # Equal details are distinguishable only if both documents have a key.
-        if item in identified and not (identified[item] and has_key):
-            raise ValueError
-        identified[item] = has_key
-        if has_key:
-            if key in seen:
-                if seen[key] != item:
-                    raise ValueError
-                continue
-            seen[key] = item
-        result.append(item)
-    return tuple(sorted(result, key=lambda item: item.issued))
+        if isinstance(key, str) and key.strip():
+            versions[key].add(item)
+        else:
+            anonymous.append(item)
+    for items in versions.values():
+        if len(items) == 1:
+            result.extend(items)
+        else:
+            ignored.append(_doubtful(list(items)))
+    # Equal details are distinguishable only if both documents have a key.
+    known = set(result)
+    for item in anonymous:
+        if item in known:
+            ignored.append(_doubtful([item]))
+        else:
+            known.add(item)
+            result.append(item)
+    return Invoices(sorted(result, key=lambda item: item.issued), ignored)
 
 
 def periods(data) -> tuple[Period, ...]:
@@ -180,6 +240,10 @@ def _latest_match(periods, bills, today):
     if not last.volume:
         return "no_volume", None
     if not bills:
+        return "no_invoice", None
+    # An unreadable document could compete with the match, or be the right one.
+    since = min(last.end, bills[-1].issued)
+    if any(i.issued is None or max(i.issued, i.closed) >= since for i in bills.ignored):
         return "no_invoice", None
     if last.end > today or bills[-1].issued > today:
         return "conflict", None
@@ -302,6 +366,7 @@ def _calendar_totals(today, periods, bills, results, matches):
     averages = {}
     by_bill = {matches[p.end][0]: p for p in periods if p.end in matches}
     invoice_cycles, volume_cycles = [], []
+    incomplete = False
     for year, suffix in ((today.year, "year"), (today.year - 1, "previous_year")):
         documents = [bill for bill in bills if bill.issued.year == year]
         readings = [period for period in periods if period.end.year == year]
@@ -315,11 +380,13 @@ def _calendar_totals(today, periods, bills, results, matches):
             cycles.append((start, end, bill.amount, not (bill.start and bill.end)))
         invoice_cycles.append(cycles)
         volume_cycles.append([(p.start, p.end, p.volume, False) for p in readings])
-        if documents:
+        if any(i.issued is None or i.issued.year == year for i in bills.ignored):
+            incomplete = True
+        elif documents:
             results[f"invoiced_{suffix}"] = sum(bill.amount for bill in documents)
         if readings:
             results[f"billed_{suffix}"] = sum(period.volume for period in readings)
-        if not documents or not readings:
+        if f"invoiced_{suffix}" not in results or not readings:
             continue
         if any(b.amount <= 0 or b.issued > today or (b.end and b.end > today)
                or (b.start and b.end and b.start >= b.end) for b in documents):
@@ -327,7 +394,12 @@ def _calendar_totals(today, periods, bills, results, matches):
         if any(p.volume <= 0 or p.end > today for p in readings):
             continue
         averages[year] = results[f"invoiced_{suffix}"] / results[f"billed_{suffix}"]
-    results["invoiced_year_attributes"] = _comparable_totals(today, invoice_cycles)
+    results["invoiced_year_attributes"] = (
+        {"reliability": "unavailable", "reason": "ignored_invoice"} if incomplete
+        else _comparable_totals(today, invoice_cycles)
+    )
+    if bills.ignored:
+        results["invoiced_year_attributes"]["ignored_invoices"] = len(bills.ignored)
     results["billed_year_attributes"] = _comparable_totals(today, volume_cycles)
     return averages
 
@@ -335,7 +407,7 @@ def _calendar_totals(today, periods, bills, results, matches):
 def _annual_prices(today, periods, bills):
     """Prefer unique matches; use calendar totals only for missing matches."""
     periods = periods or ()
-    bills = bills or ()
+    bills = Invoices() if bills is None else bills
     matches, issues = _annual_matches(periods, bills)
     grouped = defaultdict(list)
     previous_end = None
@@ -359,6 +431,9 @@ def _annual_prices(today, periods, bills):
                 issues[year] = "non_positive"
             grouped[year].append((start, period, bill, exact))
         previous_end = period.end
+    for year in (today.year, today.year - 1):
+        if any(i.may_price(year) for i in bills.ignored):
+            issues[year] = "ignored_invoice"
 
     results = {}
     calendar = _calendar_totals(today, periods, bills, results, matches)
@@ -493,7 +568,7 @@ def _compare(period, bill, daily, price, fee, history):
 class Finances:
     """None means unavailable; an empty tuple means the portal returned no rows."""
 
-    invoices: tuple[Invoice, ...] | None = None
+    invoices: Invoices | None = None
     periods: tuple[Period, ...] | None = None
     plan: tuple[Instalment, ...] | None = None
 
@@ -503,9 +578,12 @@ class Finances:
         result["price_match"] = match
         if self.invoices:
             latest = self.invoices[-1]
-            result["invoice_date"] = latest.issued
-            if len(self.invoices) == 1 or self.invoices[-2].issued != latest.issued:
-                result["invoice_amount"] = latest.amount
+            ignored = [i.issued for i in self.invoices.ignored]
+            if all(day and day <= latest.issued for day in ignored):
+                result["invoice_date"] = latest.issued
+                same_day = [b.issued for b in self.invoices[:-1]] + ignored
+                if latest.issued not in same_day:
+                    result["invoice_amount"] = latest.amount
         if self.periods:
             last = self.periods[-1]
             result.update(billed_start=last.start, billed_end=last.end,
