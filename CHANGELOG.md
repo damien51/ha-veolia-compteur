@@ -1,3 +1,12 @@
+# Veolia Compteur v1.19.0 — Factures ignorées et changements de prix
+
+- Une facture d’eau illisible, en double sans référence distincte ou publiée en versions contradictoires ne masque plus les autres. Seule la facture en cause est ignorée.
+- Les résultats qui peuvent dépendre d’une facture ignorée restent inconnus : total de l’année concernée, prix moyens, évolutions, dernière facture et tarif automatique des prévisions.
+- Le capteur **Montant facturé cette année** indique le nombre de factures ignorées dans l’attribut `ignored_invoices`. Les journaux signalent les factures ignorées et les échecs de lecture des finances, sans donnée personnelle.
+- Modifier le prix au m³ puis le rétablir aussitôt ne laisse plus les coûts calculés au prix intermédiaire.
+
+La carte Veolia Compteur affiche le nombre de factures ignorées à partir de la v1.5.0. Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.18.2 — Synchronisation au changement d’année
 
 - En janvier, l’absence de totaux Veolia pour la nouvelle année (réponse 404) ne bloque plus la synchronisation. Les relevés journaliers, l’historique d’eau et les coûts continuent d’être importés.
