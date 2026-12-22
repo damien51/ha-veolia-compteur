@@ -57,3 +57,4 @@ jobs:
           subprocess.check_call([sys.executable, "-m", "pip", "install", *json.loads(manifest.read_text())["requirements"]])
           PY
       - run: PYTHONPATH=. python tests/core_smoke.py -v
+      - run: PYTHONPATH=. python tests/core_history.py -v
