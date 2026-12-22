@@ -1,4 +1,4 @@
-# En développement
+# Veolia Compteur v1.18.0 — Confidentialité, cumuls et synchronisation
 
 - Le capteur de dernière synchronisation expose le résultat du dernier essai et l’heure possible de reprise manuelle. Les erreurs du bouton d’actualisation sont traduites en français et en anglais.
 
