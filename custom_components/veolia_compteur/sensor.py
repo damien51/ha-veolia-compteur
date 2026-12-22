@@ -31,6 +31,13 @@ CALENDAR_KEYS = YEAR_KEYS | {
     "month_delta", "year_delta", "year_percent", "average_month", "min_month", "max_month",
 }
 
+# Redundant or specialised, and not shown by the companion card. Home Assistant only
+# reads this default when it first registers an entity: existing meters keep theirs.
+OPTIONAL_KEYS = frozenset({
+    "previous_day", "previous_month", "previous_week_cost", "previous_month_cost",
+    "average_year", "average_month", "forecast_daily_average", "forecast_average_cost",
+    "forecast_month_remaining", "forecast_year_remaining", "year_percent", "api_gaps", "index_quality",
+})
 
 ADVANCED_UNITS = {
     "previous_day": "L",
@@ -251,6 +258,7 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         self._source_key = description.key.removesuffix("_cost")
         self._calendar_bound = self._source_key in CALENDAR_KEYS or self._source_key.startswith("forecast_")
         self._attr_unique_id = f"{entry.unique_id}_{description.key}"
+        self._attr_entity_registry_enabled_default = description.key not in OPTIONAL_KEYS
         self._attr_device_info = self.coordinator.device_info
 
     @property

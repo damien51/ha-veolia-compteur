@@ -1,3 +1,11 @@
+# Veolia Compteur v1.21.0 — Notifications prêtes à l’emploi
+
+- Trois modèles d’automatisation à importer depuis le [README](https://github.com/damien51/ha-veolia-compteur#notifications) : fuite ou surconsommation, relevé en retard et prélèvement à venir. Vous choisissez les téléphones, l’heure et le délai entre deux rappels.
+- Les messages ne contiennent pas le numéro d’abonnement.
+- Pour les nouvelles installations, 13 capteurs spécialisés sont désactivés par défaut. Ils restent disponibles dans la page de l’appareil. [Liste](https://github.com/damien51/ha-veolia-compteur/blob/main/docs/entites.md#capteurs-désactivés-par-défaut)
+
+Les compteurs déjà installés gardent tous leurs capteurs. Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.20.1 — Configuration expliquée et README plus court
 
 - Chaque champ de la connexion et des réglages affiche maintenant une explication, en français et en anglais. Les textes français utilisent partout « vous ».

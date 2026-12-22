@@ -1,0 +1,98 @@
+blueprint:
+  name: Veolia Compteur – Relevé en retard
+  description: >-
+    Prévient lorsque Veolia ne publie plus de nouveau relevé depuis plus longtemps que le délai choisi
+    dans la configuration de Veolia Compteur.
+  domain: automation
+  author: damien51
+  source_url: https://github.com/damien51/ha-veolia-compteur/blob/main/blueprints/automation/veolia_compteur/releve_en_retard.yaml
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    capteur:
+      name: Capteur de retard
+      description: Choisissez Retard excessif.
+      selector:
+        entity:
+          filter:
+            - integration: veolia_compteur
+              domain: binary_sensor
+              device_class: problem
+    heure:
+      name: Heure de vérification
+      description: Le retard est calculé à minuit. La notification attend cette heure.
+      default: "09:00:00"
+      selector:
+        time:
+    rappel:
+      name: Délai entre deux rappels
+      description: Tant que l’alerte reste active, un rappel est envoyé après ce nombre de jours.
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: jours
+    notifications:
+      name: Téléphones à prévenir
+      description: >-
+        Choisissez l’entité de notification de chaque téléphone ou service. Un téléphone y apparaît
+        s’il utilise l’application Home Assistant avec les notifications autorisées.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    dans_home_assistant:
+      name: Afficher aussi dans Home Assistant
+      description: Ajoute la notification au panneau latéral. Le nouveau message remplace le précédent.
+      default: true
+      selector:
+        boolean:
+    titre:
+      name: Titre de la notification
+      description: Avec plusieurs compteurs, indiquez ici lequel est concerné.
+      default: Relevé d’eau en retard
+      selector:
+        text:
+
+mode: single
+
+triggers:
+  - trigger: time
+    at: !input heure
+
+variables:
+  capteur: !input capteur
+  rappel: !input rappel
+  titre: !input titre
+  notifications: !input notifications
+  dans_home_assistant: !input dans_home_assistant
+  message: >-
+    Veolia n’a pas publié de nouveau relevé dans le délai prévu. Vérifiez que votre espace client
+    affiche des relevés récents et que la synchronisation fonctionne dans Home Assistant.
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% set dernier = this.attributes.last_triggered %}
+      {{ is_state(capteur, 'on') and (dernier is none
+         or (now().date() - as_local(as_datetime(dernier)).date()).days >= rappel) }}
+
+actions:
+  - if: "{{ dans_home_assistant }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ this.entity_id }}"
+          title: "{{ titre }}"
+          message: "{{ message }}"
+  - if: "{{ notifications | count > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: "{{ notifications }}"
+        data:
+          title: "{{ titre }}"
+          message: "{{ message }}"

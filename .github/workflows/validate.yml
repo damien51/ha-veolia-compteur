@@ -58,3 +58,4 @@ jobs:
           PY
       - run: PYTHONPATH=. python tests/core_smoke.py -v
       - run: PYTHONPATH=. python tests/core_history.py -v
+      - run: PYTHONPATH=. python tests/core_blueprints.py -v
