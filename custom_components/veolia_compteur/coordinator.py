@@ -444,7 +444,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         sweep = self._manual or self._correction_day != today
         with _api_errors():
             async with asyncio.timeout(90):
-                monthly = await client.consumption(today.year)
+                # A new year may have no totals yet. From February, a 404 is an error again.
+                monthly = await client.consumption(today.year, may_be_missing=today.month == 1)
                 for offset in range(HISTORY_MONTHS):
                     month = month_start(today, offset)
                     if month < month_start(start):
