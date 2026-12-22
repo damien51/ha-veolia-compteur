@@ -110,10 +110,16 @@ async def async_store_costs(
     price: float,
     annual_fee: float,
     history=None,
+    *,
+    rewrite: bool = False,
 ) -> None:
     """Use daily readings, including unchanged ones on the initial cost import."""
     source = cost_statistic_id(subscription)
     previous = await async_previous(hass, source)
+    if rewrite:
+        # Recorder may still have older prices queued, so stored rows prove nothing.
+        # It writes in order: resubmit the window and keep only the earlier totals.
+        previous = {day: row for day, row in previous.items() if day < start}
     updates = cost_updates(previous, volumes, start, price, annual_fee, history)
     if not updates:
         return

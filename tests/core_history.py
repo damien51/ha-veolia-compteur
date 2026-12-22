@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import IsolatedAsyncioTestCase, main
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from homeassistant import bootstrap, loader
 from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder.tasks import RecorderTask
 from homeassistant.components.recorder.statistics import async_add_external_statistics, statistics_during_period
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -98,6 +100,16 @@ class Veolia:
         pass
 
 
+class PausedRecorder(RecorderTask):
+    """Hold the write queue, as a busy database would."""
+
+    def __init__(self):
+        self.resume = Event()
+
+    def run(self, instance):
+        self.resume.wait(30)
+
+
 class CoreHistory(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = TemporaryDirectory()
@@ -168,7 +180,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
         await self._settle()
         self.assertIs(self.entry.state, ConfigEntryState.LOADED)
 
-    async def _set_price(self, price, fee):
+    async def _set_price(self, price, fee, *, settle=True):
         flow = self.hass.config_entries.options
         result = await flow.async_init(self.entry.entry_id)
         result = await flow.async_configure(result["flow_id"], {"next_step_id": "settings"})
@@ -176,7 +188,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
             "interval_hours": "24", "delay_limit": 4, "price_per_m3": price, "annual_fee": fee,
         })
         self.assertIs(result["type"], FlowResultType.CREATE_ENTRY)
-        await self._settle()
+        await (self._settle() if settle else self.hass.async_block_till_done())
 
     async def _add_tariff(self, effective, price, fee):
         flow = self.hass.config_entries.options
@@ -324,6 +336,23 @@ class CoreHistory(IsolatedAsyncioTestCase):
         }
         await self._assert_history(COST, expected)
         await self._assert_history(WATER, self.veolia.litres)
+
+    async def test_price_restored_before_recorder_writes_the_first_change(self):
+        self.veolia.contract_start = date(2026, 2, 1)
+        self._publish(date(2026, 2, 1), date(2026, 3, 18))
+        await self._add_meter()
+        await self._set_price(4, 365)
+        for prices in ((5, 4), (5, 6, 4), (5, 4, 5)):
+            with self.subTest(prices=prices):
+                pause = PausedRecorder()
+                self.addCleanup(pause.resume.set)
+                get_instance(self.hass).queue_task(pause)
+                for price in prices:
+                    await self._set_price(price, 365, settle=False)
+                pause.resume.set()
+                await self._settle()
+                await self._assert_history(COST, self._costs(prices[-1], 365))
+                await self._assert_history(WATER, self.veolia.litres)
 
     async def test_outage_then_restart_catches_up(self):
         self._publish(date(2026, 3, 1), date(2026, 3, 18))

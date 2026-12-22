@@ -347,7 +347,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             return None
         return self._next_poll
 
-    async def async_update_costs(self, contract_start: date) -> None:
+    async def async_update_costs(self, contract_start: date, *, rewrite: bool = False) -> None:
         """Recalculate from cached daily volumes, including after a tariff edit."""
         async with self._cost_lock:
             options = self.entry.options
@@ -364,6 +364,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                     price,
                     options.get(CONF_ANNUAL_FEE, 0.0),
                     options.get(CONF_TARIFFS),
+                    rewrite=rewrite,
                 )
             except HomeAssistantError:
                 _LOGGER.warning("Import des coûts Veolia impossible, nouvel essai à la prochaine synchronisation")
