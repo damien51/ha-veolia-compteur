@@ -1,3 +1,11 @@
+# Veolia Compteur v1.20.1 — Configuration expliquée et README plus court
+
+- Chaque champ de la connexion et des réglages affiche maintenant une explication, en français et en anglais. Les textes français utilisent partout « vous ».
+- Le README est plus court, avec des captures, un exemple d’automatisation, les étapes de désinstallation et un résumé en anglais. Il présente aussi la [carte compagnon](https://github.com/damien51/ha-veolia-compteur-card).
+- Les explications détaillées sont conservées dans le dossier [docs](https://github.com/damien51/ha-veolia-compteur/tree/main/docs).
+
+Aucun changement de fonctionnement. Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.20.0 — Relevés conservés pendant une panne
 
 - Si Veolia est en panne ou demande une reconnexion, les derniers relevés, coûts et alertes restent affichés, y compris après un redémarrage de Home Assistant. Un mois incomplet n’est jamais présenté comme complet.

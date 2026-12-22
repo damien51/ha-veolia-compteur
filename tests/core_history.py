@@ -493,7 +493,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
         self.assertFalse(path.exists())
 
     async def test_reading_older_than_the_correction_window_waits_for_a_restart(self):
-        """Automatic syncs only reread the last 35 days, as documented in the README."""
+        """Automatic syncs only reread the last 35 days, as documented in docs/energie-et-tarifs.md."""
         self.veolia.contract_start = date(2026, 1, 1)
         self._publish(date(2026, 1, 1), date(2026, 3, 18))
         late = self.veolia.litres.pop(date(2026, 1, 20))

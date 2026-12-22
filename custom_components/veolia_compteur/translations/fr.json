@@ -9,60 +9,85 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connecter ton compteur d’eau Veolia",
-        "description": "Choisis ton espace client ou retrouve-le à partir de la commune du compteur.",
+        "title": "Connecter votre compteur d’eau Veolia",
+        "description": "Choisissez votre espace client ou retrouvez-le à partir de la commune du compteur.",
         "menu_options": {"portal": "Choisir un portail", "lookup": "Rechercher par commune ou code postal"}
       },
       "lookup": {
-        "title": "Trouver ton espace client",
-        "description": "Seule ta recherche est transmise à l’annuaire Veolia. Laisse le champ vide pour choisir manuellement.",
-        "data": {"query": "Commune ou code postal à cinq chiffres"}
+        "title": "Trouver votre espace client",
+        "description": "Recherchez la commune où se trouve le compteur.",
+        "data": {"query": "Commune ou code postal à cinq chiffres"},
+        "data_description": {
+          "query": "Seule cette recherche est envoyée à l’annuaire Veolia. Laissez vide pour choisir le portail dans la liste."
+        }
       },
       "commune": {
-        "title": "Choisir ta commune",
-        "description": "Seules les communes avec un portail reconnu sont proposées. Vérifie le nom et le code postal.",
-        "data": {"commune": "Commune et espace client"}
+        "title": "Choisir votre commune",
+        "description": "Seules les communes avec un portail reconnu sont proposées. Vérifiez le nom et le code postal.",
+        "data": {"commune": "Commune et espace client"},
+        "data_description": {
+          "commune": "La commune où se trouve le compteur, qui peut différer de votre adresse postale."
+        }
       },
       "portal": {
         "title": "Se connecter au service de l’eau",
-        "description": "Vérifie le portail sélectionné avant de te connecter. Si plusieurs abonnements sont disponibles, choisis celui à ajouter.",
-        "data": {"portal": "Espace client", "email": "Adresse e-mail", "password": "Mot de passe"}
+        "description": "Utilisez les identifiants de votre espace client. Si plusieurs abonnements sont disponibles, vous choisirez ensuite celui à ajouter.",
+        "data": {"portal": "Espace client", "email": "Adresse e-mail", "password": "Mot de passe"},
+        "data_description": {
+          "portal": "Le site indiqué sur votre facture d’eau. En cas de doute, fermez cette fenêtre et recommencez avec la recherche par commune.",
+          "email": "L’adresse utilisée pour vous connecter à cet espace client.",
+          "password": "Enregistré dans votre Home Assistant et envoyé uniquement au service de connexion de Veolia."
+        }
       },
       "mfa_code": {
-        "title": "Vérifier ta connexion",
-        "description": "Portail : {portal}. Saisis uniquement le code de cette connexion. Consulte tes e-mails (y compris les indésirables), tes SMS ou ton application d’authentification. Le code n’est pas enregistré. Si la session a expiré, reconnecte-toi.",
-        "data": {"code": "Code de vérification"}
+        "title": "Vérifier votre connexion",
+        "description": "Portail : {portal}. Veolia demande un code pour cette connexion, reçu par e-mail ou SMS, ou affiché dans votre application d’authentification. Si la session a expiré, reconnectez-vous.",
+        "data": {"code": "Code de vérification"},
+        "data_description": {
+          "code": "Le dernier code reçu, 4 à 10 chiffres. Vérifiez aussi les courriers indésirables. Il n’est pas enregistré."
+        }
       },
       "subscription": {
         "title": "Choisir un abonnement",
-        "description": "Répète l’ajout de l’intégration pour chaque compteur.",
-        "data": {"subscription": "Numéro d’abonnement"}
+        "description": "Votre compte donne accès à plusieurs abonnements. Choisissez celui à suivre.",
+        "data": {"subscription": "Numéro d’abonnement"},
+        "data_description": {
+          "subscription": "Le numéro figure sur votre facture. Pour un autre compteur, ajoutez de nouveau l’intégration."
+        }
       },
       "reconfigure": {
         "title": "Modifier les identifiants Veolia",
         "description": "Portail : {portal}. Le compte doit conserver l’accès au même abonnement pour préserver son historique.",
-        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+        "data": {"email": "Adresse e-mail", "password": "Mot de passe"},
+        "data_description": {
+          "email": "L’adresse du compte qui donne accès à cet abonnement.",
+          "password": "Saisissez-le même si seule l’adresse change."
+        }
       },
       "reauth_confirm": {
         "title": "Rétablir la connexion à Veolia",
-        "description": "Portail : {portal}. Reconnecte-toi avec le compte associé à cet abonnement.",
-        "data": {"email": "Adresse e-mail", "password": "Mot de passe"}
+        "description": "Portail : {portal}. Reconnectez-vous avec le compte associé à cet abonnement.",
+        "data": {"email": "Adresse e-mail", "password": "Mot de passe"},
+        "data_description": {
+          "email": "L’adresse du compte qui donne accès à cet abonnement.",
+          "password": "Le mot de passe actuel de votre espace client. S’il a changé, il remplace celui enregistré."
+        }
       }
     },
     "error": {
-      "invalid_query": "Indique un nom de commune (2 à 80 caractères) ou un code postal à cinq chiffres.",
-      "lookup_failed": "Annuaire indisponible. Réessaie ou laisse le champ vide pour choisir manuellement.",
-      "no_commune": "Aucune commune trouvée avec un portail pris en charge. Précise ta recherche ou laisse le champ vide pour choisir manuellement.",
-      "invalid_auth": "Veolia a refusé la connexion. Vérifie le portail sélectionné et tes identifiants.",
-      "invalid_code": "Code incorrect. Vérifie les chiffres du code de cette connexion.",
-      "expired": "Vérification expirée ou interrompue. Reconnecte-toi pour ouvrir une nouvelle session.",
-      "unsupported_verification": "Cette méthode de vérification est indisponible. Consulte ton espace client.",
-      "rate_limited": "Veolia limite les tentatives de connexion. Patiente avant de réessayer.",
-      "cannot_connect": "Impossible de récupérer ton abonnement. Vérifie le portail et les demandes de vérification en attente."
+      "invalid_query": "Indiquez un nom de commune (2 à 80 caractères) ou un code postal à cinq chiffres.",
+      "lookup_failed": "Annuaire indisponible. Réessayez ou laissez le champ vide pour choisir manuellement.",
+      "no_commune": "Aucune commune trouvée avec un portail pris en charge. Précisez votre recherche ou laissez le champ vide pour choisir manuellement.",
+      "invalid_auth": "Veolia a refusé la connexion. Vérifiez le portail sélectionné et vos identifiants.",
+      "invalid_code": "Code incorrect. Vérifiez les chiffres du code de cette connexion.",
+      "expired": "Vérification expirée ou interrompue. Reconnectez-vous pour ouvrir une nouvelle session.",
+      "unsupported_verification": "Cette méthode de vérification est indisponible. Consultez votre espace client.",
+      "rate_limited": "Veolia limite les tentatives de connexion. Patientez avant de réessayer.",
+      "cannot_connect": "Impossible de récupérer votre abonnement. Vérifiez le portail et les demandes de vérification en attente."
     },
     "abort": {
       "already_in_progress": "Une autre connexion est en cours.",
-      "invalid_portal": "Portail inconnu ou abonnement incohérent. Vérifie la configuration.",
+      "invalid_portal": "Portail inconnu ou abonnement incohérent. Vérifiez la configuration.",
       "already_configured": "Cet abonnement est déjà configuré.",
       "unique_id_mismatch": "Ce compte ne correspond pas à l’abonnement configuré.",
       "reconfigure_successful": "Identifiants Veolia mis à jour.",
@@ -73,7 +98,7 @@
     "step": {
       "init": {
         "title": "Veolia Compteur",
-        "description": "Renseigne d’abord le prix de base pour ajouter des tarifs datés. Chaque période remplace la précédente à partir de sa date d’effet.",
+        "description": "Renseignez d’abord le prix de base pour ajouter des tarifs datés. Chaque période remplace la précédente à partir de sa date d’effet.",
         "menu_options": {
           "settings": "Synchronisation et tarif de base",
           "alerts": "Surconsommation, fuite et vacances",
@@ -84,15 +109,19 @@
       },
       "finances": {
         "title": "Factures et mensualisation",
-        "description": "Les montants, dates, volumes et échéances seront visibles par les utilisateurs ayant accès aux entités ou à la carte. Recorder peut conserver leur historique après désactivation. Activer ou désactiver les finances recharge ce compteur. Le tarif automatique utilise dès demain le prix estimé hors abonnement, même si le rapprochement de la facture est estimé. Renseigne le tarif de base et l’abonnement annuel (0 si aucun). En cas de doute, le tarif manuel reste utilisé.",
+        "description": "Facultatif et désactivé par défaut. Activer ou désactiver les finances recharge ce compteur.",
         "data": {
           "finances": "Activer les finances pour cet abonnement",
           "auto_forecast_price": "Utiliser le tarif automatique pour les prévisions uniquement"
+        },
+        "data_description": {
+          "finances": "Ajoute les factures, les volumes facturés et l’échéancier. Ces montants sont visibles par tous les utilisateurs ayant accès aux entités. Désactiver arrête l’import sans effacer l’historique.",
+          "auto_forecast_price": "Dès demain, les prévisions utilisent le prix estimé d’après votre dernière facture. Nécessite les finances, un prix au m³ et l’abonnement annuel (0 si aucun). Les coûts passés ne changent pas."
         }
       },
       "alerts": {
         "title": "Alertes de consommation différées",
-        "description": "Comparaison aux 30 jours précédant la période surveillée. Pour les vacances, indique les deux dates incluses (366 jours maximum). Efface les deux pour désactiver.",
+        "description": "Ces alertes utilisent des relevés publiés avec quelques jours de retard. Elles ne détectent pas une fuite en temps réel.",
         "data": {
           "high_percent": "Surconsommation : hausse au-delà de (%)",
           "leak_percent": "Suspicion de fuite : hausse quotidienne au-delà de (%)",
@@ -100,11 +129,22 @@
           "away_start": "Premier jour d’absence",
           "away_end": "Dernier jour d’absence",
           "away_limit": "Seuil en vacances (L/j)"
+        },
+        "data_description": {
+          "high_percent": "Compare le dernier jour publié à la moyenne des 30 jours précédents. Avec 50, l’alerte se déclenche au-delà d’une fois et demie la moyenne.",
+          "leak_percent": "La hausse doit être dépassée chaque jour pendant la durée ci-dessous.",
+          "leak_days": "Plus la durée est longue, moins il y a de fausses alertes, mais plus l’alerte est tardive.",
+          "away_start": "Inclus. Laissez les deux dates vides pour désactiver cette alerte.",
+          "away_end": "Inclus. L’absence peut durer 366 jours au maximum.",
+          "away_limit": "L’alerte se déclenche si une journée d’absence dépasse ce volume. Prévoyez l’arrosage ou l’adoucisseur."
         }
       },
       "history": {
         "title": "Historique des tarifs",
-        "data": {"period": "Date d’effet, prix et abonnement annuel"}
+        "data": {"period": "Date d’effet, prix et abonnement annuel"},
+        "data_description": {
+          "period": "Sélectionnez une période pour la modifier ou la supprimer."
+        }
       },
       "manage": {
         "title": "Gérer cette période",
@@ -116,30 +156,44 @@
       },
       "add": {
         "title": "Nouveau tarif",
-        "data": {"effective": "Date d’effet incluse"}
+        "data": {"effective": "Date d’effet incluse"},
+        "data_description": {
+          "effective": "Le premier jour du nouveau tarif, indiqué sur votre facture ou l’avis de changement. Une date future est possible."
+        }
       },
       "edit": {
         "title": "Tarif de la période",
-        "description": "Les deux montants sont préremplis. Garde le montant existant si seul l’autre change.",
-        "data": {"effective": "Date d’effet incluse", "price_per_m3": "Prix TTC du m³", "annual_fee": "Abonnement annuel TTC"}
+        "description": "Les deux montants sont préremplis. Gardez le montant existant si seul l’autre change.",
+        "data": {"effective": "Date d’effet incluse", "price_per_m3": "Prix TTC du m³", "annual_fee": "Abonnement annuel TTC"},
+        "data_description": {
+          "effective": "Ce tarif s’applique à partir de ce jour, jusqu’au tarif suivant.",
+          "price_per_m3": "Assainissement et taxes compris, sans l’abonnement.",
+          "annual_fee": "Total annuel des abonnements eau et assainissement, ou 0."
+        }
       },
       "settings": {
         "title": "Synchronisation et tarif de base",
-        "description": "24 h recommandées : les relevés sont journaliers. Les finances sont consultées automatiquement au plus une fois par jour local tant que l’entrée reste chargée. Changer la fréquence reprogramme les synchronisations. L’alerte s’active au-delà du retard indiqué. Tarif facultatif : prix TTC du m³, assainissement compris, hors abonnement. L’abonnement est réparti au prorata jusqu’à la dernière journée de consommation incluse.",
+        "description": "Le tarif sert à estimer les coûts. Pour un changement de prix, ajoutez plutôt un tarif daté : modifier le tarif de base recalcule les coûts des 12 derniers mois.",
         "data": {
           "interval_hours": "Intervalle de synchronisation",
           "delay_limit": "Alerte au-delà de ce nombre de jours",
           "price_per_m3": "Prix TTC du m³",
           "annual_fee": "Abonnement annuel TTC"
+        },
+        "data_description": {
+          "interval_hours": "24 h suffisent : Veolia publie un relevé par jour. Changer cette valeur ne lance pas de synchronisation.",
+          "delay_limit": "Le capteur « Retard excessif » s’active si le dernier relevé est plus ancien. Un retard de quelques jours est normal.",
+          "price_per_m3": "Facultatif. Assainissement et taxes compris, sans l’abonnement. Sans prix, les coûts restent inconnus.",
+          "annual_fee": "Total annuel des abonnements eau et assainissement, ou 0. Il est réparti sur chaque jour de l’année."
         }
       }
     },
     "error": {
-      "duplicate_date": "Un tarif existe déjà à cette date. Modifie-le depuis l’historique.",
-      "invalid_away": "Saisis deux dates dans l’ordre (366 jours maximum) ou efface les deux.",
-      "invalid_threshold": "Vérifie le seuil ou le nombre de jours.",
-      "invalid_price": "Indique un prix valide supérieur ou égal à zéro.",
-      "invalid_delay": "Indique un nombre entier de jours supérieur ou égal à zéro."
+      "duplicate_date": "Un tarif existe déjà à cette date. Modifiez-le depuis l’historique.",
+      "invalid_away": "Saisissez deux dates dans l’ordre (366 jours maximum) ou effacez les deux.",
+      "invalid_threshold": "Vérifiez le seuil ou le nombre de jours.",
+      "invalid_price": "Indiquez un prix valide supérieur ou égal à zéro.",
+      "invalid_delay": "Indiquez un nombre entier de jours supérieur ou égal à zéro."
     }
   },
   "entity": {
@@ -216,11 +270,14 @@
         "name": "Évolution annuelle du prix moyen TTC",
         "state_attributes": {
           "reliability": {"name": "Fiabilité", "state": {"confirmed": "Confirmée", "estimated": "Estimée", "global_estimate": "Estimation globale", "unavailable": "Indisponible"}},
-          "reason": {"name": "Motif", "state": {
-            "missing_average": "Une moyenne annuelle manque",
-            "missing_totals": "Totaux annuels manquants ou inutilisables",
-            "different_periods": "Périodes incomplètes ou non comparables"
-          }}
+          "reason": {
+            "name": "Motif",
+            "state": {
+              "missing_average": "Une moyenne annuelle manque",
+              "missing_totals": "Totaux annuels manquants ou inutilisables",
+              "different_periods": "Périodes incomplètes ou non comparables"
+            }
+          }
         }
       },
       "price_match": {
