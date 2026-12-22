@@ -1,3 +1,10 @@
+# Veolia Compteur v1.21.1 — Prélèvement marqué payé en avance
+
+- Veolia peut marquer une mensualité comme payée avant sa date de prélèvement. Elle reste maintenant à venir jusqu’à cette date, au lieu d’être comptée comme payée et de laisser place à la suivante.
+- Les capteurs du prochain et du dernier prélèvement, le total payé, la progression et le modèle de notification « Prélèvement à venir » utilisent cette règle.
+
+Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.21.0 — Notifications prêtes à l’emploi
 
 - Trois modèles d’automatisation à importer depuis le [README](https://github.com/damien51/ha-veolia-compteur#notifications) : fuite ou surconsommation, relevé en retard et prélèvement à venir. Vous choisissez les téléphones, l’heure et le délai entre deux rappels.

@@ -393,6 +393,27 @@ class FinanceTests(unittest.TestCase):
         self.assertEqual(later["next_payment_date"], date(2025, 4, 4))
         self.assertEqual(later["plan_paid"], result["plan_paid"])
 
+    def test_instalment_marked_paid_early_stays_upcoming_until_its_date(self):
+        data = finance.Finances(plan=finance.plan({"prelevements_echeancier": [
+            payment("2025-01-05", 25.10, "paid"), payment("2025-02-05", 25.10, "paid"),
+            payment("2025-03-05", 25.10),
+        ]}))
+        for today in (date(2025, 1, 20), date(2025, 2, 4)):
+            with self.subTest(today=today):
+                result = data.summary(today, {})
+                self.assertEqual(result["next_payment_date"], date(2025, 2, 5))
+                self.assertEqual(result["last_payment_date"], date(2025, 1, 5))
+                self.assertEqual(result["plan_paid"], Decimal("25.10"))
+                self.assertEqual(result["plan_future"], Decimal("50.20"))
+                self.assertEqual(result["future_count"], 2)
+                self.assertEqual([item["status"] for item in result["schedule"]],
+                                 ["paid", "upcoming", "upcoming"])
+        due = data.summary(date(2025, 2, 5), {})
+        self.assertEqual(due["last_payment_date"], date(2025, 2, 5))
+        self.assertEqual(due["next_payment_date"], date(2025, 3, 5))
+        self.assertEqual(due["plan_paid"], Decimal("50.20"))
+        self.assertEqual(due["future_count"], 1)
+
     def test_absence_outage_and_bad_data_are_distinct(self):
         today = date(2025, 1, 1)
         self.assertNotIn("plan_active", finance.Finances().summary(today, {}))
