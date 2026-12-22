@@ -147,6 +147,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._auth_report: dict = {}
         self.finances_enabled = entry.options.get(CONF_FINANCES) is True
         self._finances = finance.Finances()
+        self._finance_issues: dict[str, str | int] = {}
         self._finance_day: date | None = None
         self._finance_summary: dict = {}
         self._forecast_day: date | None = None
@@ -288,6 +289,20 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             self._finance_day = today
         return self._finance_summary
 
+    def _report_finances(self, resource: str, issue: str | int) -> None:
+        """Log a change once, with neither content nor dates. Zero means no issue."""
+        if self._finance_issues.get(resource, 0) == issue:
+            return
+        self._finance_issues[resource] = issue
+        if isinstance(issue, str):
+            label = {"invoices": "factures", "periods": "périodes facturées", "plan": "échéancier"}[resource]
+            _LOGGER.warning("Finances Veolia indisponibles (%s) : %s", label, issue)
+        elif issue:
+            _LOGGER.warning(
+                "%d facture(s) d’eau Veolia ignorée(s) car illisible(s) ou en double. "
+                "Les résultats qui peuvent en dépendre restent inconnus", issue,
+            )
+
     async def _fetch_finances(self) -> None:
         """Independent optional reads. Never retain a raw document or a stale plan."""
         snapshot = finance.Finances()
@@ -300,19 +315,22 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                 break
             try:
                 async with asyncio.timeout(8):
-                    setattr(snapshot, resource, parse(await self._client.finance(resource)))
+                    parsed = parse(await self._client.finance(resource))
+                setattr(snapshot, resource, parsed)
+                self._report_finances(resource, len(getattr(parsed, "ignored", ())))
             except (VerificationRequired, InvalidCredentials) as exc:
                 raise ConfigEntryAuthFailed(str(exc)) from None
             except ApiError as exc:
                 complete = False
+                self._report_finances(resource, "lecture impossible")
                 if exc.retry_after is not None:
                     self._backoff.defer(self.hass, self.entry.entry_id, exc.retry_after)
                     break
             except TimeoutError:
                 complete = False
-                continue
+                self._report_finances(resource, "délai dépassé")
             except ValueError:
-                continue
+                self._report_finances(resource, "format inattendu")
         self._finances = snapshot
         if complete:
             self._finance_fetch_day = dt_util.now().date()

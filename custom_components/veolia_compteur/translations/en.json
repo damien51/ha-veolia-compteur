@@ -157,7 +157,10 @@
     "sensor": {
       "invoice_amount": {"name": "Last invoice including tax"},
       "invoice_date": {"name": "Last invoice date"},
-      "invoiced_year": {"name": "Amount invoiced this year"},
+      "invoiced_year": {
+        "name": "Amount invoiced this year",
+        "state_attributes": {"ignored_invoices": {"name": "Ignored water invoices"}}
+      },
       "invoiced_previous_year": {"name": "Amount invoiced last year"},
       "billed_volume": {"name": "Last billed volume"},
       "billed_index": {"name": "Last billed index"},
@@ -181,6 +184,7 @@
             "state": {
               "no_data": "No periods available",
               "unmatched": "Unmatched invoice or period",
+              "ignored_invoice": "Ignored invoice, incomplete results",
               "ambiguous": "Multiple matches or overlapping periods",
               "invalid_dates": "Inconsistent or future dates",
               "non_positive": "Credit, zero amount or zero volume"
@@ -200,6 +204,7 @@
             "state": {
               "no_data": "No periods available",
               "unmatched": "Unmatched invoice or period",
+              "ignored_invoice": "Ignored invoice, incomplete results",
               "ambiguous": "Multiple matches or overlapping periods",
               "invalid_dates": "Inconsistent or future dates",
               "non_positive": "Credit, zero amount or zero volume"

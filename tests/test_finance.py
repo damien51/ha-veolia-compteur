@@ -422,12 +422,109 @@ class FinanceTests(unittest.TestCase):
         self.assertNotIn("plan_paid", summary)
         self.assertEqual(data.summary(date(2026, 1, 1), {})["invoiced_previous_year"], 18)
 
-    def test_ambiguous_duplicates_are_rejected_in_either_order(self):
+    def test_ambiguous_duplicates_never_supply_a_total_in_either_order(self):
         anonymous = bill("2025-03-01", 30)
         identified = dict(anonymous, cle_document="demo-a")
-        for rows in ([anonymous, identified], [identified, anonymous], [anonymous, anonymous]):
-            with self.subTest(rows=rows), self.assertRaises(ValueError):
-                finance.invoices(rows)
+        for rows in ([anonymous, identified], [identified, anonymous], [anonymous, anonymous],
+                     [identified, anonymous, identified]):
+            with self.subTest(rows=rows):
+                bills = finance.invoices([bill("2024-03-01", 20), *rows])
+                self.assertEqual((len(bills), len(bills.ignored)), (2, 1))
+                result = finance.Finances(bills).summary(date(2025, 3, 5), {})
+                self.assertNotIn("invoiced_year", result)
+                self.assertNotIn("invoice_amount", result)
+                self.assertEqual(result["invoice_date"], date(2025, 3, 1))
+                self.assertEqual(result["invoiced_previous_year"], 20)
+                self.assertEqual(result["invoiced_year_attributes"]["ignored_invoices"], 1)
+
+    def test_contradictory_versions_are_all_ignored_as_one_invoice(self):
+        first = bill("2025-03-01", 30, cle_document="demo-a")
+        old = bill("2024-03-01", 20)
+        for other, previous in ((dict(first, montant_facture_ttc=31), 20),
+                                (dict(first, date_emission="2024-12-30"), None)):
+            for rows in ([old, first, other], [other, first, old, first]):
+                with self.subTest(rows=rows):
+                    bills = finance.invoices(rows)
+                    self.assertEqual((len(bills), len(bills.ignored)), (1, 1))
+                    result = finance.Finances(bills).summary(date(2025, 3, 5), {})
+                    self.assertNotIn("invoiced_year", result)
+                    self.assertNotIn("invoice_date", result)
+                    self.assertEqual(result.get("invoiced_previous_year"), previous)
+
+    def _two_years(self):
+        invoices, periods = [], []
+        for year, amount in ((2024, 40), (2025, 50)):
+            bounds = {"date_facturation_precedente": f"{year}-01-01", "date_facturation": f"{year}-06-01"}
+            invoices.append(bill(f"{year}-06-10", amount, **bounds))
+            periods.append({**bounds, "volume_facture_eau": {"m3": 10}})
+        return invoices, finance.periods(periods)
+
+    def _with(self, *rows):
+        invoices, periods = self._two_years()
+        data = finance.Finances(finance.invoices([*rows, *invoices]), periods)
+        return data.summary(date(2025, 12, 1), {}, 3, 0, automatic=True)
+
+    def test_one_unreadable_invoice_does_not_hide_the_unrelated_ones(self):
+        complete = self._with()
+        self.assertEqual(complete["billed_price_change"], 25)
+        self.assertEqual(complete["forecast_price_source"], "confirmed_bill")
+        self.assertNotIn("ignored_invoices", complete["invoiced_year_attributes"])
+
+        # Older than both years: every figure is the same, but the gap is reported.
+        result = self._with(bill("2023-06-10", "unexpected"))
+        self.assertEqual(result["invoiced_year_attributes"].pop("ignored_invoices"), 1)
+        self.assertEqual(result, complete)
+
+    def test_unreadable_invoice_hides_only_results_that_may_depend_on_it(self):
+        price = {"reliability": "unavailable", "reason": "ignored_invoice"}
+        for day, total, previous_total, average, previous_average, latest in (
+            ("2025-09-10", False, True, False, True, False),  # After the latest readable invoice.
+            ("2025-06-10", False, True, False, True, None),  # Same day: the date is still known.
+            ("2025-02-10", False, True, False, True, True),
+            ("2025-01-03", False, True, False, False, True),  # May close a December period.
+            ("2024-09-10", True, False, True, False, True),
+            ("unreadable", False, False, False, False, False),
+            (None, False, False, False, False, False),
+        ):
+            with self.subTest(day=day):
+                result = self._with(bill(day, "unexpected"))
+                for key, known in (("invoiced_year", total), ("invoiced_previous_year", previous_total),
+                                   ("billed_price_year", average), ("billed_price_previous_year", previous_average),
+                                   ("invoice_amount", bool(latest)), ("invoice_date", latest is not False)):
+                    self.assertEqual(key in result, known, key)
+                    if key.startswith("billed_price"):
+                        self.assertEqual(result[f"{key}_attributes"] == price, not known)
+                # Both years are needed for a change, whichever of them is incomplete.
+                self.assertNotIn("billed_price_change", result)
+                self.assertEqual(result["invoiced_year_attributes"], {
+                    "reliability": "unavailable", "reason": "ignored_invoice", "ignored_invoices": 1,
+                })
+                # Volumes come from the periods, not from the invoices.
+                self.assertEqual(result["billed_year_attributes"]["reliability"], "confirmed")
+                usable = day in ("2025-02-10", "2025-01-03", "2024-09-10")
+                self.assertEqual(result["price_match"], "confirmed" if usable else "no_invoice")
+                self.assertEqual(result["forecast_price_source"], "confirmed_bill" if usable else "no_match")
+                self.assertEqual("invoice_price" in result, usable)
+                self.assertNotIn("unexpected", str(result))
+
+    def test_readable_end_of_an_ignored_invoice_locates_its_price(self):
+        for end, previous in (("2025-08-01", True), ("2024-08-01", False), ("unreadable", False)):
+            with self.subTest(end=end):
+                result = self._with(bill("2025-09-10", None, date_facturation=end))
+                self.assertNotIn("billed_price_year", result)
+                self.assertEqual("billed_price_previous_year" in result, previous)
+        # No arithmetic error on the first representable date.
+        self.assertEqual(len(finance.invoices([bill("0001-01-01", None)]).ignored), 1)
+
+    def test_only_unreadable_invoices_or_an_unexpected_answer(self):
+        bills = finance.invoices([bill("2025-06-10", None), bill("2025-07-10", True)])
+        result = finance.Finances(bills, self._two_years()[1]).summary(date(2025, 12, 1), {})
+        self.assertEqual(result["price_match"], "no_invoice")
+        self.assertEqual(result["invoiced_year_attributes"]["ignored_invoices"], 2)
+        self.assertFalse(any(key.startswith("invoice") and not key.endswith("_attributes") for key in result))
+        for data in ({}, None, "text", [bill("2025-06-10", 5), "text"], [{}] * 1001):
+            with self.assertRaises(ValueError):
+                finance.invoices(data)
 
     def test_distinct_references_can_share_invoice_details(self):
         first = bill("2025-03-01", 30, cle_document="demo-a")
@@ -436,8 +533,6 @@ class FinanceTests(unittest.TestCase):
         summary = finance.Finances(invoices=bills).summary(date(2025, 3, 5), {})
         self.assertEqual(summary["invoiced_year"], 60)
         self.assertNotIn("invoice_amount", summary)
-        with self.assertRaises(ValueError):
-            finance.invoices([first, dict(first, montant_facture_ttc=31)])
 
     def test_compare_only_with_matching_bounds_and_complete_days(self):
         today = date(2025, 2, 1)
