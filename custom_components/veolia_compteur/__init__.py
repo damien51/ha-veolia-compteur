@@ -6,7 +6,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 
 from .const import CONF_FINANCES, DOMAIN
-from .coordinator import VeoliaCoordinator
+from .coordinator import VeoliaCoordinator, snapshot_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON)
@@ -28,7 +28,12 @@ async def async_migrate_entry(hass: HomeAssistant, entry: VeoliaEntry) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
     """Fetch the first readings before exposing sensors."""
     coordinator = VeoliaCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    if await coordinator.async_restore():
+        # Show the last readings even if Veolia is down or asks to sign in again.
+        # The coordinator then handles retries and reauthentication as after any sync.
+        await coordinator.async_refresh()
+    else:
+        await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -50,3 +55,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> Non
 async def async_unload_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
     """Detach the sensors and their polling listeners."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
+    """Delete the saved readings with the meter. Recorder keeps its own history."""
+    await snapshot_store(hass, entry.entry_id).async_remove()

@@ -67,6 +67,11 @@ class UsageAlert(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
         self._attr_unique_id = f"{entry.unique_id}_{key}"
         self._attr_device_info = self.coordinator.device_info
 
+    @property
+    def available(self) -> bool:
+        """The last known readings still apply during a connection failure."""
+        return self.coordinator.data is not None
+
     def _result(self):
         return self.coordinator.alerts[self._attr_translation_key]
 
@@ -90,6 +95,11 @@ class ConsistencyProblem(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntit
         super().__init__(entry.runtime_data)
         self._attr_unique_id = f"{entry.unique_id}_consistency_problem"
         self._attr_device_info = self.coordinator.device_info
+
+    @property
+    def available(self) -> bool:
+        """The last known readings still apply during a connection failure."""
+        return self.coordinator.data is not None
 
     @property
     def is_on(self) -> bool | None:

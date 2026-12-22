@@ -506,6 +506,30 @@ def _audit(today, start, totals, volumes, indexes, flags, conflicts, published, 
     }
 
 
+def snapshot_rows(daily: list[dict], monthly: list[dict]) -> dict[str, list[dict]]:
+    """Keep only what parse_readings uses, never the provider's other fields."""
+    def volumes(row, *keys):
+        return {
+            key: {unit: value for unit in ("m3", "litre")
+                  if (value := _number(row[key].get(unit))) is not None}
+            for key in keys if isinstance(row.get(key), dict)
+        }
+
+    rows = []
+    for row in daily:
+        kept = {"date_releve": str(row.get("date_releve"))[:10], **volumes(row, "index", "consommation")}
+        if (flag := row.get("fiabilite_index")) is not None:
+            kept["fiabilite_index"] = str(flag)[:13]
+        rows.append(kept)
+    totals = []
+    for row in monthly:
+        try:
+            totals.append({"annee": int(row["annee"]), "mois": int(row["mois"]), **volumes(row, "consommation")})
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return {"daily": rows, "monthly": totals}
+
+
 def parse_readings(
     daily: list[dict], monthly: list[dict], start: date, today: date,
     *, contract_start: date, recorded: dict[date, tuple[float, float]] | None = None,
