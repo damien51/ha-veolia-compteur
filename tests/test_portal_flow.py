@@ -92,6 +92,19 @@ package.__path__ = [str(Path(__file__).resolve().parents[1] / "custom_components
 selectors = MagicMock()
 selectors.SelectSelectorConfig = dict
 selectors.SelectSelector = lambda config: config
+class StoreHost:
+    """Accept saves without touching the disk."""
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __class_getitem__(cls, item):
+        return cls
+
+    async def async_save(self, data):
+        pass
+
+
 schemas = SimpleNamespace(Schema=dict, Secret=str, Optional=str,
                           Required=lambda key, default=None: (key, default))
 with patch.dict(sys.modules, {
@@ -117,9 +130,7 @@ with patch.dict(sys.modules, {
     ),
     "homeassistant.helpers.aiohttp_client": SimpleNamespace(async_create_clientsession=None),
     "homeassistant.helpers.device_registry": SimpleNamespace(DeviceInfo=dict),
-    "homeassistant.helpers.storage": SimpleNamespace(
-        Store=lambda *args, **kwargs: SimpleNamespace(async_save=AsyncMock()),
-    ),
+    "homeassistant.helpers.storage": SimpleNamespace(Store=StoreHost),
     "homeassistant.util": SimpleNamespace(dt=MagicMock()),
     "homeassistant.helpers.selector": selectors,
     "homeassistant.helpers.update_coordinator": SimpleNamespace(
