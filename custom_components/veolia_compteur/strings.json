@@ -15,38 +15,63 @@
       },
       "lookup": {
         "title": "Find your customer portal",
-        "description": "Only your search term is sent to Veolia’s directory. Leave the field empty to choose manually.",
-        "data": {"query": "Town or five-digit postal code"}
+        "description": "Search for the town where the meter is located.",
+        "data": {"query": "Town or five-digit postal code"},
+        "data_description": {
+          "query": "Only this search is sent to Veolia’s directory. Leave empty to pick the portal from the list."
+        }
       },
       "commune": {
         "title": "Choose your town",
         "description": "Only towns with a recognized portal are listed. Check the town and postal code.",
-        "data": {"commune": "Town and customer portal"}
+        "data": {"commune": "Town and customer portal"},
+        "data_description": {
+          "commune": "The town where the meter is located, which may differ from your postal address."
+        }
       },
       "portal": {
         "title": "Sign in to your water service",
-        "description": "Check the selected portal before signing in. If several subscriptions are available, choose one to add.",
-        "data": {"portal": "Customer portal", "email": "Email", "password": "Password"}
+        "description": "Use your customer portal credentials. If several subscriptions are available, you will then choose the one to add.",
+        "data": {"portal": "Customer portal", "email": "Email", "password": "Password"},
+        "data_description": {
+          "portal": "The website shown on your water bill. If unsure, close this window and start again with the town search.",
+          "email": "The address you use to sign in to this customer portal.",
+          "password": "Stored in your Home Assistant and sent only to Veolia’s sign-in service."
+        }
       },
       "mfa_code": {
         "title": "Verify your sign-in",
-        "description": "Portal: {portal}. Enter only the code for this sign-in. Check your email (including spam), SMS or authenticator app. The code is not saved. If the session has expired, sign in again.",
-        "data": {"code": "Verification code"}
+        "description": "Portal: {portal}. Veolia requires a code for this sign-in, received by email or SMS, or shown in your authenticator app. If the session has expired, sign in again.",
+        "data": {"code": "Verification code"},
+        "data_description": {
+          "code": "The latest code you received, 4 to 10 digits. Check your spam folder too. It is not saved."
+        }
       },
       "subscription": {
         "title": "Choose a subscription",
-        "description": "Add the integration again for each additional meter.",
-        "data": {"subscription": "Subscription number"}
+        "description": "Your account has several subscriptions. Choose the one to track.",
+        "data": {"subscription": "Subscription number"},
+        "data_description": {
+          "subscription": "The number is on your bill. For another meter, add the integration again."
+        }
       },
       "reconfigure": {
         "title": "Update Veolia credentials",
         "description": "Portal: {portal}. The account must still have access to the same subscription to preserve its history.",
-        "data": {"email": "Email", "password": "Password"}
+        "data": {"email": "Email", "password": "Password"},
+        "data_description": {
+          "email": "The address of the account with access to this subscription.",
+          "password": "Enter it even if only the address changes."
+        }
       },
       "reauth_confirm": {
         "title": "Reconnect to Veolia",
         "description": "Portal: {portal}. Sign in again with the account linked to this subscription.",
-        "data": {"email": "Email", "password": "Password"}
+        "data": {"email": "Email", "password": "Password"},
+        "data_description": {
+          "email": "The address of the account with access to this subscription.",
+          "password": "The current password of your customer portal. If it has changed, it replaces the saved one."
+        }
       }
     },
     "error": {
@@ -84,15 +109,19 @@
       },
       "finances": {
         "title": "Invoices and instalments",
-        "description": "Users with access to the entities or card can see amounts, dates, volumes and instalments. Recorder may retain history after disabling this option. Enabling or disabling finances reloads this meter. Automatic pricing uses the estimated variable rate from tomorrow, even for an estimated invoice match. Set a base rate and annual fee (0 if none). The manual tariff is the fallback.",
+        "description": "Optional and off by default. Enabling or disabling finances reloads this meter.",
         "data": {
           "finances": "Enable finances for this subscription",
           "auto_forecast_price": "Use automatic pricing for forecasts only"
+        },
+        "data_description": {
+          "finances": "Adds invoices, billed volumes and the payment schedule. Anyone with access to the entities can see these amounts. Turning this off stops the import but keeps the history.",
+          "auto_forecast_price": "From tomorrow, forecasts use the price estimated from your latest invoice. Requires finances, a price per m³ and the annual fee (0 if none). Past costs do not change."
         }
       },
       "alerts": {
         "title": "Delayed consumption alerts",
-        "description": "Compared with the 30 days before the monitored period. Enter both vacation dates inclusive (up to 366 days). Clear both to disable.",
+        "description": "These alerts use readings published a few days late. They do not detect a leak in real time.",
         "data": {
           "high_percent": "High usage: increase above (%)",
           "leak_percent": "Suspected leak: daily increase above (%)",
@@ -100,11 +129,22 @@
           "away_start": "First day away",
           "away_end": "Last day away",
           "away_limit": "Vacation limit (L/day)"
+        },
+        "data_description": {
+          "high_percent": "Compares the last published day with the average of the previous 30 days. With 50, the alert turns on above one and a half times the average.",
+          "leak_percent": "The increase must be exceeded every day for the duration below.",
+          "leak_days": "A longer duration gives fewer false alerts, but a later warning.",
+          "away_start": "Inclusive. Leave both dates empty to disable this alert.",
+          "away_end": "Inclusive. The absence can last up to 366 days.",
+          "away_limit": "The alert turns on if any day away exceeds this volume. Allow for watering or a water softener."
         }
       },
       "history": {
         "title": "Tariff history",
-        "data": {"period": "Effective date, price and annual fee"}
+        "data": {"period": "Effective date, price and annual fee"},
+        "data_description": {
+          "period": "Select a period to edit or delete it."
+        }
       },
       "manage": {
         "title": "Manage period",
@@ -116,21 +156,35 @@
       },
       "add": {
         "title": "New tariff",
-        "data": {"effective": "Effective date (inclusive)"}
+        "data": {"effective": "Effective date (inclusive)"},
+        "data_description": {
+          "effective": "The first day of the new tariff, shown on your bill or price notice. A future date is allowed."
+        }
       },
       "edit": {
         "title": "Period tariff",
         "description": "Both amounts are prefilled. Keep the existing amount if only the other one changes.",
-        "data": {"effective": "Effective date (inclusive)", "price_per_m3": "Price per cubic metre including tax", "annual_fee": "Annual fixed fee including tax"}
+        "data": {"effective": "Effective date (inclusive)", "price_per_m3": "Price per cubic metre including tax", "annual_fee": "Annual fixed fee including tax"},
+        "data_description": {
+          "effective": "This tariff applies from this day until the next one.",
+          "price_per_m3": "Including wastewater and taxes, excluding the fixed fee.",
+          "annual_fee": "Yearly total of the water and wastewater fixed fees, or 0."
+        }
       },
       "settings": {
         "title": "Synchronization and base tariff",
-        "description": "24 h recommended: readings are daily. Financial data is fetched automatically at most once per local day while loaded. Changing the interval reschedules updates. The alert turns on when the last reading is older than the limit. Optional prices include taxes and wastewater charges. The annual fee is prorated through the last consumption day, inclusive.",
+        "description": "The tariff is used to estimate costs. For a price change, add a dated tariff instead: editing the base tariff recalculates the last 12 months of costs.",
         "data": {
           "interval_hours": "Refresh interval",
           "delay_limit": "Alert after this many days",
           "price_per_m3": "Price per cubic metre including tax",
           "annual_fee": "Annual fixed fee including tax"
+        },
+        "data_description": {
+          "interval_hours": "24 h is enough: Veolia publishes one reading per day. Changing this does not start a sync.",
+          "delay_limit": "The “Reading overdue” sensor turns on if the last reading is older. A delay of a few days is normal.",
+          "price_per_m3": "Optional. Including wastewater and taxes, excluding the fixed fee. Without a price, costs stay unknown.",
+          "annual_fee": "Yearly total of the water and wastewater fixed fees, or 0. It is spread over every day of the year."
         }
       }
     },
@@ -216,11 +270,14 @@
         "name": "Annual change in average price including tax",
         "state_attributes": {
           "reliability": {"name": "Reliability", "state": {"confirmed": "Confirmed", "estimated": "Estimated", "global_estimate": "Aggregate estimate", "unavailable": "Unavailable"}},
-          "reason": {"name": "Reason", "state": {
-            "missing_average": "Missing annual average",
-            "missing_totals": "Missing or unusable annual totals",
-            "different_periods": "Incomplete or non-comparable periods"
-          }}
+          "reason": {
+            "name": "Reason",
+            "state": {
+              "missing_average": "Missing annual average",
+              "missing_totals": "Missing or unusable annual totals",
+              "different_periods": "Incomplete or non-comparable periods"
+            }
+          }
         }
       },
       "price_match": {

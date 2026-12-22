@@ -51,6 +51,14 @@ class TranslationTests(unittest.TestCase):
                     self.assertTrue(str(translated[key]).strip(), key)
                     self.assertEqual(_placeholders(translated[key]), _placeholders(expected), key)
 
+    def test_every_form_field_is_explained(self) -> None:
+        for path in sorted(TRANSLATIONS.glob("*.json")):
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for flow in ("config", "options"):
+                for step, form in data[flow]["step"].items():
+                    with self.subTest(language=path.stem, flow=flow, step=step):
+                        self.assertEqual(form.get("data", {}).keys(), form.get("data_description", {}).keys())
+
     def test_enum_states_match_finance_constants(self) -> None:
         strings = json.loads((COMPONENT / "strings.json").read_text(encoding="utf-8"))
         sensors = strings["entity"]["sensor"]

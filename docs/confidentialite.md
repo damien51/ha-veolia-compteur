@@ -1,0 +1,15 @@
+[← Retour au README](../README.md)
+
+# Confidentialité, connexion et limites
+
+La mise à jour ne supprime aucune donnée déjà enregistrée dans Recorder ou dans vos sauvegardes. Avant de partager une capture ou un export, masquez aussi le numéro d’abonnement dans les noms d’entités et les identifiants de statistiques.
+
+Depuis la v1.14.0, l’intégration utilise son propre client de lecture du portail national, avec `aiohttp` fourni par Home Assistant. Merci à [Jezza34000 pour veolia-api](https://github.com/Jezza34000/veolia-api), la bibliothèque utilisée jusqu’à la v1.13.0. Une évolution du portail peut interrompre la connexion.
+
+- La recherche facultative transmet uniquement le texte de la recherche à l’annuaire Veolia, dans une session séparée. Ni la commune ni le code postal ne sont enregistrés dans l’entrée. Les liens renvoyés ne sont jamais suivis : le nom d’hôte doit correspondre à un portail de la liste.
+- Les identifiants restent enregistrés dans la configuration de Home Assistant. Le client les envoie uniquement au service d’authentification Amazon Cognito du portail. Les relevés sont demandés au service Veolia associé. Les destinations sont fixes, les certificats HTTPS sont vérifiés et les redirections sont refusées.
+- Chaque abonnement dispose de sa propre session sans cookies. Les jetons d’accès et de renouvellement restent uniquement en mémoire. Si le portail fournit un jeton de renouvellement, l’intégration tente de l’utiliser avant de renvoyer les identifiants. Un délai réseau ou une limitation de débit ne déclenche pas de tentative de secours par mot de passe. Un redémarrage peut nécessiter un nouveau code. L’intégration ne mémorise ni appareil ni jeton d’identité.
+- Pour les afficher après un redémarrage, les derniers relevés (volumes, index, dates et date de début du contrat) sont enregistrés dans le dossier `.storage` de Home Assistant, sans identifiant, numéro d’abonnement ni facture. Ce fichier est inclus dans vos sauvegardes et supprimé avec l’entrée du compteur.
+- Chaque synchronisation vérifie l’abonnement et le contrat, même avec une session valide. Si une lecture reçoit un refus HTTP 401, une seule reconnexion est autorisée. La période interrompue est relue uniquement si le même contrat et le même compteur sont retrouvés.
+- Si une vérification est demandée pendant une synchronisation, les essais automatiques sont suspendus. Ouvrez la demande de réauthentification de Home Assistant. Vérifiez aussi vos courriers indésirables, même si le service signale un SMS. Le code n’est pas enregistré. Après trois refus ou si la session expire (au plus 15 minutes), reconnectez-vous. Les méthodes non prises en charge sont signalées.
+- **Vérification supplémentaire et limites connues** : les parcours sont testés avec des réponses simulées. L’acceptation d’un code reçu par e-mail pour un défi déclaré SMS, la durée de renouvellement et la fréquence des nouvelles vérifications restent à confirmer selon le portail. Ne partagez jamais de code ni de réponse d’authentification dans une issue.
