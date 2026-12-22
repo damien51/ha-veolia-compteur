@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.veolia_compteur.api import COGNITO_URL
 from custom_components.veolia_compteur.const import DOMAIN, VEOLIA_URL
+from custom_components.veolia_compteur.sensor import OPTIONAL_KEYS
 from custom_components.veolia_compteur.statistics import _cost_metadata, _volume_metadata
 
 PARIS = ZoneInfo("Europe/Paris")
@@ -114,7 +115,11 @@ class PausedRecorder(RecorderTask):
         self.resume.wait(30)
 
 
-class CoreHistory(IsolatedAsyncioTestCase):
+class RealHome(IsolatedAsyncioTestCase):
+    """A real Home Assistant with one simulated meter, shared with core_blueprints.py."""
+
+    extra_config = {}
+
     async def asyncSetUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -149,6 +154,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
             "recorder": {
                 "db_url": f"sqlite:///{Path(self.config_dir) / 'history.db'}", "commit_interval": 0,
             },
+            **self.extra_config,
         }
         self.assertIsNotNone(await bootstrap.async_from_config_dict(config, hass))
         self.assertIn("recorder", hass.config.components)
@@ -254,6 +260,8 @@ class CoreHistory(IsolatedAsyncioTestCase):
             for day in days(self.veolia.contract_start, end or max(litres))
         }
 
+
+class CoreHistory(RealHome):
     async def test_first_import_then_new_days(self):
         self._publish(date(2026, 3, 1), date(2026, 3, 18))
         self.veolia.litres[date(2026, 3, 7)] = 0  # A genuine zero is a reading.
@@ -383,8 +391,33 @@ class CoreHistory(IsolatedAsyncioTestCase):
         registry = er.async_get(self.hass)
         return {
             item.unique_id.removeprefix("90001_"): self.hass.states.get(item.entity_id)
-            for item in er.async_entries_for_config_entry(registry, self.entry.entry_id)
+            for item in er.async_entries_for_config_entry(registry, self.entry.entry_id) if not item.disabled
         }
+
+    async def _enable_all(self):
+        """Also cover the entities a new meter leaves disabled."""
+        registry = er.async_get(self.hass)
+        for item in er.async_entries_for_config_entry(registry, self.entry.entry_id):
+            registry.async_update_entity(item.entity_id, disabled_by=None)
+        await self.hass.config_entries.async_reload(self.entry.entry_id)
+        await self._settle()
+
+    async def test_new_meter_leaves_optional_sensors_disabled(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        registry = er.async_get(self.hass)
+        # As registered by an earlier version: updating must not disable it.
+        existing = registry.async_get_or_create("sensor", DOMAIN, "90001_previous_day")
+        await self._add_meter()
+        disabled = {
+            item.unique_id.removeprefix("90001_"): item.disabled_by
+            for item in er.async_entries_for_config_entry(registry, self.entry.entry_id) if item.disabled
+        }
+        self.assertEqual(disabled, dict.fromkeys(
+            OPTIONAL_KEYS - {"previous_day"}, er.RegistryEntryDisabler.INTEGRATION
+        ))
+        self.assertEqual(len(OPTIONAL_KEYS), 13)
+        self.assertIsNotNone(self.hass.states.get(existing.entity_id))
+        self.assertEqual(len(self._states()), 55 - 12)
 
     @property
     def _saved(self):
@@ -402,6 +435,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
         self.veolia.contract_start = date(2026, 1, 1)
         self._publish(date(2026, 1, 1), date(2026, 3, 18))
         await self._add_meter()
+        await self._enable_all()
         await self._set_price(4, 365)
         before = self._states()
         self.assertEqual(before["daily"].state, str(float(self.veolia.litres[date(2026, 3, 18)])))
@@ -437,6 +471,7 @@ class CoreHistory(IsolatedAsyncioTestCase):
         self.veolia.contract_start = date(2026, 1, 1)
         self._publish(date(2026, 1, 1), date(2026, 3, 18))
         await self._add_meter()
+        await self._enable_all()
         daily = self._states()["daily"].state
         await self._restart_during_outage(date(2026, 4, 2))
         states = self._states()

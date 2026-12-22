@@ -15,6 +15,26 @@
 | Synchronisation | Dernière synchronisation réussie et prochaine synchronisation prévue |
 | Surveillance | Capteur binaire « Retard excessif » et bouton « Actualiser les relevés » |
 
+## Capteurs désactivés par défaut
+
+Depuis la v1.21.0, ces 13 capteurs sont créés mais désactivés lorsque vous ajoutez un compteur :
+
+- Consommation de la veille du dernier relevé
+- Consommation du mois précédent
+- Coût estimé de la semaine précédente
+- Coût estimé du mois précédent
+- Moyenne journalière de l’année
+- Moyenne des mois complets
+- Moyenne journalière du mois
+- Coût mensuel moyen prévisionnel
+- Consommation restante estimée du mois
+- Consommation restante estimée de l’année
+- Écart annuel relatif
+- Journées absentes de l’API
+- Fiabilité du dernier index
+
+Pour en utiliser un, ouvrez l’appareil dans **Paramètres → Appareils et services → Veolia Compteur**, affichez les entités désactivées, puis activez-le. Les compteurs déjà installés ne changent pas. La carte Veolia Compteur n’utilise aucun de ces capteurs.
+
 ## Statistiques avancées
 
 - La veille du dernier relevé et son évolution utilisent deux dates consécutives. Une référence nulle ou absente ne donne pas de pourcentage. Le coût de la semaine précédente exige sept relevés.
@@ -38,7 +58,7 @@ Sans relevé du mois en cours, les prévisions restent inconnues. Sans tarif, se
 
 **Configurer → Surconsommation, fuite et vacances** permet de personnaliser trois capteurs binaires. Par défaut, la surconsommation signale un dépassement de 50 % sur la dernière journée publiée. La suspicion de fuite demande une hausse de plus de 30 % chaque jour pendant trois jours consécutifs. La référence est la moyenne des 30 jours précédant la période surveillée (14 valeurs minimum, moyenne non nulle). Une journée manquante dans la série surveillée donne un résultat inconnu.
 
-Pour les vacances, renseignez les dates incluses et la limite quotidienne (20 L par défaut). Le capteur conserve tout dépassement de la période, même publié après le retour. Effacez les deux dates pour le désactiver. Les dates restent dans les options du compteur. Le capteur expose le seuil et, lorsque la période a commencé à être analysée, le nombre de jours de dépassement. Son état peut donc révéler une absence. Les automatisations qui lisaient les anciens attributs `debut`, `fin`, `dernier_jour_verifie` ou `dernier_depassement` doivent être adaptées. Ces indicateurs utilisent les données différées, ne prouvent pas une fuite et ne déclenchent aucune notification automatique.
+Pour les vacances, renseignez les dates incluses et la limite quotidienne (20 L par défaut). Le capteur conserve tout dépassement de la période, même publié après le retour. Effacez les deux dates pour le désactiver. Les dates restent dans les options du compteur. Le capteur expose le seuil et, lorsque la période a commencé à être analysée, le nombre de jours de dépassement. Son état peut donc révéler une absence. Les automatisations qui lisaient les anciens attributs `debut`, `fin`, `dernier_jour_verifie` ou `dernier_depassement` doivent être adaptées. Ces indicateurs utilisent les données différées, ne prouvent pas une fuite et ne déclenchent aucune notification automatique. Pour être prévenu, importez un [modèle de notification](../README.md#notifications).
 
 ## Cohérence et fiabilité
 
@@ -60,6 +80,6 @@ Pendant une panne de Veolia ou une demande de reconnexion, les relevés, les co�
 
 Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
 
-Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, utilisez le passage de ce capteur à l’état « Problème » comme déclencheur d’une automatisation.
+Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, importez le modèle [Relevé en retard](../README.md#notifications).
 
 La semaine commence le lundi. Tant que le premier relevé de la semaine suivante n’est pas publié, la semaine affichée reste celle du dernier relevé. Les évolutions comparent uniquement les jours présents dans les deux périodes. Si le volume de référence est nul ou absent, le pourcentage reste inconnu. Les moyennes incluent les relevés à zéro et excluent les jours sans relevé ; l’attribut `jours_comptabilises` indique le nombre de valeurs disponibles.

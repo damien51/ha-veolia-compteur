@@ -1,0 +1,117 @@
+blueprint:
+  name: Veolia Compteur – Prélèvement à venir
+  description: >-
+    Prévient quelques jours avant le prochain prélèvement de votre mensualisation. Activez d’abord
+    Factures et mensualisation dans la configuration de Veolia Compteur.
+  domain: automation
+  author: damien51
+  source_url: https://github.com/damien51/ha-veolia-compteur/blob/main/blueprints/automation/veolia_compteur/prelevement.yaml
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    date_prelevement:
+      name: Date du prélèvement
+      description: Choisissez Date du prochain prélèvement.
+      selector:
+        entity:
+          filter:
+            - integration: veolia_compteur
+              domain: sensor
+              device_class: date
+    montant:
+      name: Montant du prélèvement
+      description: Facultatif. Choisissez Prochain prélèvement prévu pour afficher le montant.
+      default: []
+      selector:
+        entity:
+          filter:
+            - integration: veolia_compteur
+              domain: sensor
+              device_class: monetary
+    avance:
+      name: Nombre de jours à l’avance
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 15
+          unit_of_measurement: jours
+    heure:
+      name: Heure de la notification
+      default: "09:00:00"
+      selector:
+        time:
+    notifications:
+      name: Téléphones à prévenir
+      description: >-
+        Choisissez l’entité de notification de chaque téléphone ou service. Un téléphone y apparaît
+        s’il utilise l’application Home Assistant avec les notifications autorisées.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    dans_home_assistant:
+      name: Afficher aussi dans Home Assistant
+      description: Ajoute la notification au panneau latéral. Le nouveau message remplace le précédent.
+      default: true
+      selector:
+        boolean:
+    titre:
+      name: Titre de la notification
+      description: Avec plusieurs compteurs, indiquez ici lequel est concerné.
+      default: Prélèvement d’eau à venir
+      selector:
+        text:
+
+mode: single
+
+triggers:
+  - trigger: time
+    at: !input heure
+
+variables:
+  date_prelevement: !input date_prelevement
+  montant: !input montant
+  avance: !input avance
+  titre: !input titre
+  notifications: !input notifications
+  dans_home_assistant: !input dans_home_assistant
+  # Unknown or unavailable dates give none: no notification rather than a wrong one.
+  echeance: "{{ states(date_prelevement) if as_datetime(states(date_prelevement), none) else none }}"
+  message: >-
+    {% set valeur = states(montant) | float(none) if montant else none %}
+    Veolia prévoit un prélèvement
+    {{ 'de ' ~ ('%.2f' | format(valeur) | replace('.', ',')) ~ ' € ' if valeur is not none }}le
+    {{ as_datetime(echeance).strftime('%d/%m/%Y') if echeance }}.
+
+conditions:
+  - condition: template
+    # Catches up after a missed day, once per payment.
+    value_template: >-
+      {% if echeance %}
+      {% set jour = as_datetime(echeance).date() %}
+      {% set dernier = this.attributes.last_triggered %}
+      {{ 0 <= (jour - now().date()).days <= avance and (dernier is none
+         or (jour - as_local(as_datetime(dernier)).date()).days > avance) }}
+      {% else %}
+      false
+      {% endif %}
+
+actions:
+  - if: "{{ dans_home_assistant }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ this.entity_id }}"
+          title: "{{ titre }}"
+          message: "{{ message }}"
+  - if: "{{ notifications | count > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: "{{ notifications }}"
+        data:
+          title: "{{ titre }}"
+          message: "{{ message }}"

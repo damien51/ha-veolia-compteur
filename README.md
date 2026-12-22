@@ -75,7 +75,7 @@ Ouvrez **Paramètres → Appareils et services → Veolia Compteur → Configure
 
 ![Page de l’appareil avec ses capteurs](docs/images/appareil.png)
 
-L’intégration crée 55 entités de base : index, consommations par jour, semaine, mois et année, comparaisons, moyennes, coûts estimés, prévisions et alertes. L’option Factures et mensualisation en ajoute 33. [Liste et calculs détaillés](docs/entites.md)
+L’intégration crée 55 entités de base : index, consommations par jour, semaine, mois et année, comparaisons, moyennes, coûts estimés, prévisions et alertes. Pour une nouvelle installation, 13 capteurs plus spécialisés sont [désactivés par défaut](docs/entites.md#capteurs-désactivés-par-défaut). L’option Factures et mensualisation ajoute 33 entités. [Liste et calculs détaillés](docs/entites.md)
 
 Les relevés ne sont pas en temps réel : Veolia les publie souvent avec quelques jours de retard. Pendant une panne de Veolia, les relevés, les coûts et les alertes gardent leurs dernières valeurs connues, même après un redémarrage de Home Assistant.
 
@@ -89,27 +89,21 @@ Dans **Paramètres → Tableaux de bord → Énergie → Consommation d’eau**,
 
 [Historique importé, corrections et calcul des coûts](docs/energie-et-tarifs.md)
 
-### Exemple d’automatisation
+### Notifications
 
-L’intégration n’envoie aucune notification d’elle-même. Cet exemple affiche une notification dans Home Assistant en cas de suspicion de fuite ou de relevé en retard. Remplacez les deux entités par celles de votre compteur.
+L’intégration n’envoie aucune notification d’elle-même. Trois modèles d’automatisation vous évitent d’écrire les vôtres :
 
-```yaml
-alias: Alerte compteur d’eau
-triggers:
-  - trigger: state
-    entity_id:
-      - binary_sensor.veolia_compteur_90001_suspicion_de_fuite
-      - binary_sensor.veolia_compteur_90001_retard_excessif
-    from: "off"
-    to: "on"
-actions:
-  - action: notify.persistent_notification
-    data:
-      title: Compteur d’eau
-      message: "{{ trigger.to_state.name }}"
-```
+| Modèle | Prévient | Importer |
+| --- | --- | --- |
+| **Fuite ou surconsommation** | Dès qu’un relevé déclenche l’alerte, puis tous les 3 jours tant qu’elle dure | [![Importer le modèle Fuite ou surconsommation](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdamien51%2Fha-veolia-compteur%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fveolia_compteur%2Ffuite.yaml) |
+| **Relevé en retard** | À 9 h si Veolia ne publie plus, puis tous les 7 jours | [![Importer le modèle Relevé en retard](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdamien51%2Fha-veolia-compteur%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fveolia_compteur%2Freleve_en_retard.yaml) |
+| **Prélèvement à venir** | À 9 h, 2 jours avant la date prévue. Nécessite l’option Factures et mensualisation | [![Importer le modèle Prélèvement à venir](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdamien51%2Fha-veolia-compteur%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fveolia_compteur%2Fprelevement.yaml) |
 
-Ces alertes reposent sur des relevés différés. Elles ne prouvent pas une fuite et ne remplacent pas un détecteur.
+1. Cliquez sur **Importer**, puis validez dans Home Assistant.
+2. Dans **Paramètres → Automatisations et scènes → Blueprints**, ouvrez le modèle et choisissez le capteur indiqué sous le champ.
+3. Choisissez les téléphones à prévenir. Ils doivent utiliser l’application Home Assistant. Sinon, la notification s’affiche seulement dans Home Assistant.
+
+Les horaires et les délais sont modifiables. Avec plusieurs compteurs, créez une automatisation par compteur et changez son titre. Ces alertes reposent sur des relevés différés. Elles ne prouvent pas une fuite et ne remplacent pas un détecteur.
 
 ## Désinstallation
 
@@ -129,6 +123,6 @@ Si la connexion échoue, vérifiez l’accès au portail sélectionné et les é
 
 Veolia Compteur brings the daily water readings of French Veolia customer portals into Home Assistant: consumption, comparisons, estimated costs, forecasts, delayed alerts and the Energy dashboard. It is an independent, read-only community integration, available in English and French.
 
-You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, add `https://github.com/damien51/ha-veolia-compteur` from its link, install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The optional [companion card](https://github.com/damien51/ha-veolia-compteur-card) shows the readings on your dashboards. To remove it, delete its entries there, remove it from the Marketplace and restart.
+You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, add `https://github.com/damien51/ha-veolia-compteur` from its link, install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The optional [companion card](https://github.com/damien51/ha-veolia-compteur-card) shows the readings on your dashboards. Three automation blueprints (leak, overdue reading, upcoming payment) can be imported from the Notifications section; their texts are in French. To remove the integration, delete its entries there, remove it from the Marketplace and restart.
 
 [Licence MIT](LICENSE)

@@ -1,0 +1,129 @@
+blueprint:
+  name: Veolia Compteur – Fuite ou surconsommation
+  description: >-
+    Prévient dès qu’un relevé fait apparaître une suspicion de fuite ou une surconsommation. Les relevés
+    Veolia sont publiés avec quelques jours de retard : cette alerte ne remplace pas un détecteur de fuite.
+  domain: automation
+  author: damien51
+  source_url: https://github.com/damien51/ha-veolia-compteur/blob/main/blueprints/automation/veolia_compteur/fuite.yaml
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    capteurs:
+      name: Alertes à surveiller
+      description: >-
+        Choisissez Suspicion de fuite. Vous pouvez ajouter Surconsommation et Surconsommation pendant
+        les vacances. Leurs seuils se règlent dans la configuration de Veolia Compteur.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - integration: veolia_compteur
+              domain: binary_sensor
+              device_class: problem
+    heure:
+      name: Heure de vérification
+      description: Rattrape une alerte apparue pendant un redémarrage et envoie les rappels.
+      default: "18:00:00"
+      selector:
+        time:
+    rappel:
+      name: Délai entre deux rappels
+      description: Tant que l’alerte reste active, un rappel est envoyé après ce nombre de jours.
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: jours
+    notifications:
+      name: Téléphones à prévenir
+      description: >-
+        Choisissez l’entité de notification de chaque téléphone ou service. Un téléphone y apparaît
+        s’il utilise l’application Home Assistant avec les notifications autorisées.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+    dans_home_assistant:
+      name: Afficher aussi dans Home Assistant
+      description: Ajoute la notification au panneau latéral. Le nouveau message remplace le précédent.
+      default: true
+      selector:
+        boolean:
+    titre:
+      name: Titre de la notification
+      description: Avec plusieurs compteurs, indiquez ici lequel est concerné.
+      default: Alerte compteur d’eau
+      selector:
+        text:
+
+# Several alerts can start with the same reading: send a single message.
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input capteurs
+    to: "on"
+    # A reload or an outage ending is not a new alert.
+    not_from: unavailable
+  - trigger: time
+    id: rappel
+    at: !input heure
+
+variables:
+  capteurs: !input capteurs
+  rappel: !input rappel
+  titre: !input titre
+  notifications: !input notifications
+  dans_home_assistant: !input dans_home_assistant
+  actifs: "{{ expand(capteurs) | selectattr('state', 'eq', 'on') | map(attribute='entity_id') | list }}"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% set dernier = this.attributes.last_triggered %}
+      {{ actifs | count > 0 and (trigger.id != 'rappel' or dernier is none
+         or (now().date() - as_local(as_datetime(dernier)).date()).days >= rappel) }}
+
+actions:
+  - delay:
+      seconds: 5
+  - variables:
+      # Never send the entity name of a known alert: it contains the subscription number.
+      message: |-
+        {% for capteur in expand(capteurs) | selectattr('state', 'eq', 'on') -%}
+        {%- set seuil = capteur.attributes.seuil_l | float(0) | round(0) | int -%}
+        {%- set jours = capteur.attributes.jours_requis | default(none) -%}
+        {%- set exces = capteur.attributes.jours_depassement | default(none) -%}
+        {%- set releve = as_datetime(capteur.attributes.date_releve | default('', true), none) -%}
+        {%- set releve = releve.strftime('%d/%m/%Y') if releve else '' -%}
+        {%- if exces is not none -%}
+        Vacances : plus de {{ seuil }} L par jour, sur {{ exces }} jour{{ 's' if exces > 1 }} d’absence.
+        {%- elif jours is none -%}
+        Alerte : {{ capteur.name }}.
+        {%- elif jours > 1 -%}
+        Suspicion de fuite : plus de {{ seuil }} L par jour pendant {{ jours }} jours, jusqu’au {{ releve }}.
+        {%- else -%}
+        Surconsommation : plus de {{ seuil }} L le {{ releve }}.
+        {%- endif %}
+        {% endfor -%}
+        Vérifiez vos robinets, vos toilettes et votre compteur.
+  - if: "{{ dans_home_assistant }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ this.entity_id }}"
+          title: "{{ titre }}"
+          message: "{{ message }}"
+  - if: "{{ notifications | count > 0 }}"
+    then:
+      - action: notify.send_message
+        target:
+          entity_id: "{{ notifications }}"
+        data:
+          title: "{{ titre }}"
+          message: "{{ message }}"
