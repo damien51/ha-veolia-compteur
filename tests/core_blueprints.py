@@ -110,16 +110,35 @@ class CoreBlueprints(RealHome):
         self.assertEqual(await self._check("fuite", date(2026, 3, 25)), 1)
         self.assertEqual(await self._check("fuite"), 0)
 
-    async def test_leak_found_while_restarting_is_caught_the_same_day(self):
+    async def _leak_during_downtime(self):
         self._steady(date(2026, 3, 18))
         await self._add_meter()
         for day in days(date(2026, 3, 19), date(2026, 3, 21)):
             self.veolia.litres[day] = 400
         self.today = date(2026, 3, 22)
-        await self._restart()
+
+    async def test_leak_found_before_automations_start_is_caught_the_same_day(self):
+        await self._leak_during_downtime()
+
+        async def first_sync():
+            await self.hass.async_block_till_done(wait_background_tasks=True)
+
+        with patch.object(self, "_before_started", first_sync):
+            await self._restart()
         self.assertEqual(self.hass.states.get(self.alerts[0]).state, "on")
         self.assertEqual(self.sent, [])
         self.assertEqual(await self._check("fuite"), 1)
+
+    async def test_leak_found_by_the_first_sync_after_startup_is_announced_at_once(self):
+        await self._leak_during_downtime()
+        await self._restart_while_veolia_is_slow()
+        self.assertEqual(self.hass.states.get(self.alerts[0]).state, "off")
+        self.veolia.hold.set()
+        self.veolia.hold = None
+        await self._settle()
+        self.assertEqual(self.hass.states.get(self.alerts[0]).state, "on")
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(await self._check("fuite"), 0)
 
     async def test_vacation_message(self):
         self._steady(date(2026, 3, 18))

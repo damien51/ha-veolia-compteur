@@ -175,6 +175,7 @@ class RealHome(IsolatedAsyncioTestCase):
         }
         self.assertIsNotNone(await bootstrap.async_from_config_dict(config, hass))
         self.assertIn("recorder", hass.config.components)
+        await self._before_started()
         await hass.async_start()
         await self._settle()
 
@@ -186,6 +187,22 @@ class RealHome(IsolatedAsyncioTestCase):
     async def _restart(self):
         await self._stop()
         await self._start()
+
+    async def _restart_while_veolia_is_slow(self):
+        """Home Assistant finishes starting although Veolia has not answered yet."""
+        self.veolia.hold = asyncio.Event()
+        await self._stop()
+        with patch.object(self, "_settle", self._settle_without_sync):
+            async with asyncio.timeout(20):
+                await self._start()
+        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
+        self.assertIs(self.entry.runtime_data.first_sync_pending, True)
+
+    async def _settle_without_sync(self):
+        await self.hass.async_block_till_done()
+
+    async def _before_started(self):
+        """Hook between the setup of every integration and the "started" event."""
 
     async def _settle(self):
         # Saved readings are shown first: also wait for the sync that follows in the background.
@@ -484,19 +501,6 @@ class CoreHistory(RealHome):
         self.assertEqual(self._states()["daily"].state, str(float(self.veolia.litres[date(2026, 3, 20)])))
         await self._assert_history(WATER, self.veolia.litres)
         await self._assert_history(COST, self._costs(5, 365))
-
-    async def _restart_while_veolia_is_slow(self):
-        """Home Assistant finishes starting although Veolia has not answered yet."""
-        self.veolia.hold = asyncio.Event()
-        await self._stop()
-        with patch.object(self, "_settle", self._settle_without_sync):
-            async with asyncio.timeout(20):
-                await self._start()
-        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
-        self.assertIs(self.entry.runtime_data.first_sync_pending, True)
-
-    async def _settle_without_sync(self):
-        await self.hass.async_block_till_done()
 
     async def test_restart_does_not_wait_for_veolia(self):
         self._publish(date(2026, 3, 1), date(2026, 3, 18))
