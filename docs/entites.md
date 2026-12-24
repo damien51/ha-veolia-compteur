@@ -78,6 +78,8 @@ Le capteur **Dernière synchronisation réussie** conserve son horodatage pendan
 
 Pendant une panne de Veolia ou une demande de reconnexion, les relevés, les coûts et les alertes gardent leurs dernières valeurs connues, y compris après un redémarrage de Home Assistant. Fiez-vous à leur date de relevé et à `sync_status`. Les totaux du mois et de l’année passent toujours à inconnu au changement de période. Les capteurs de factures et de mensualités, ainsi que la prochaine synchronisation, deviennent indisponibles jusqu’à la reprise. Après un redémarrage pendant la panne, les prévisions utilisent le tarif manuel, même si le tarif automatique est activé.
 
+Au démarrage de Home Assistant, les derniers relevés enregistrés s’affichent tout de suite et la synchronisation se fait en arrière-plan. Jusqu’à la fin de celle-ci, les factures, les mensualités et la prochaine synchronisation sont indisponibles, comme les coûts prévisionnels si le tarif automatique est activé. `sync_status` reste à `ok` tant que ce premier essai n’est pas terminé.
+
 Une synchronisation réussie indique que Home Assistant a récupéré les données disponibles. Elle ne force pas Veolia à publier une nouvelle journée. Affichez **Dernière consommation journalière publiée** avec sa date ou son attribut `date_releve`.
 
 Le capteur **Retard excessif** s’active si l’âge du relevé dépasse le seuil configuré : avec le réglage initial de 4 jours, il s’active à J+5. Il se recalcule à minuit (heure locale) et lors des mises à jour. Pour recevoir une notification, importez le modèle [Relevé en retard](../README.md#notifications).

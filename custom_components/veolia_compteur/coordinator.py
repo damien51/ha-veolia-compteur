@@ -149,6 +149,8 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._manual_available_at: datetime | None = None
         self._manual = False
         self._polling = False
+        # Saved readings are shown while the first sync runs in the background.
+        self.first_sync_pending = False
         self._blocked = False
         self._interval = interval_hours(entry.options)
         self._next_poll: datetime | None = None
@@ -196,6 +198,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._volumes.update(volumes)
         self.data = data
         self.last_update_success_time = synced
+        self.first_sync_pending = True
         return True
 
     @property
@@ -448,7 +451,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             self._backoff.defer(self.hass, self.entry.entry_id, delay)
             raise UpdateFailed("Synchronisation Veolia différée", retry_after=delay + 1) from None
         finally:
-            self._polling = False
+            self._polling = self.first_sync_pending = False
             now = monotonic()
             self._manual_after = now + MANUAL_COOLDOWN
             # Keep monotonic time for enforcement and a stable UTC instant for the UI.

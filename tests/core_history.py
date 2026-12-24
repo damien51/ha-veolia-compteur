@@ -5,6 +5,7 @@ HTTP transport and the current date are simulated: the config flow, the coordina
 Recorder and its SQLite database are the real ones.
 """
 
+import asyncio
 from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
@@ -22,6 +23,7 @@ from homeassistant.components.recorder.statistics import async_add_external_stat
 from homeassistant.config_entries import SOURCE_USER, ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
@@ -42,12 +44,15 @@ def days(start, end):
 
 class Response:
     def __init__(self, status, body=None):
+        self.hold = None
         self.status = status
         self.headers = {}
         self.content = self
         self._body = json.dumps(body).encode()
 
     async def __aenter__(self):
+        if self.hold is not None:
+            await self.hold.wait()
         return self
 
     async def __aexit__(self, *args):
@@ -65,6 +70,8 @@ class Veolia:
         self.litres = {}
         self.down = False
         self.refuses_login = False
+        self.hold = None  # An asyncio.Event: answer no reading before it is set.
+        self.gets = 0
         self.totals_status = {}  # HTTP status by year, instead of the yearly totals.
 
     def post(self, url, **kwargs):
@@ -73,7 +80,13 @@ class Veolia:
             return Response(400, {"__type": "NotAuthorizedException", "message": "Incorrect username or password."})
         return Response(200, {"AuthenticationResult": {"AccessToken": "simulated", "ExpiresIn": 3600}})
 
-    def get(self, url, *, params=None, **kwargs):
+    def get(self, url, **kwargs):
+        self.gets += 1
+        response = self._answer(url, **kwargs)
+        response.hold = self.hold
+        return response
+
+    def _answer(self, url, *, params=None, **kwargs):
         assert url.startswith(VEOLIA_URL + "/")
         path = urlsplit(url).path.lstrip("/")
         if self.down:
@@ -83,13 +96,17 @@ class Veolia:
             return Response(200, {"contacts": [{"id_contact": 1, "tiers": [{"id": 2, "abonnements": [contract]}]}]})
         if path == "abonnements/90001/facturation":
             return Response(200, {"numero_pds": "PDS", "date_debut_abonnement": self.contract_start.isoformat()})
-        year = int(params["annee"])
+        year = int(params["annee"]) if params else None
         if path == "consommations/90001/journalieres":
             month = int(params["mois"])
             return Response(200, [
                 {"date_releve": day.isoformat(), "consommation": {"litre": value}}
                 for day, value in self.litres.items() if (day.year, day.month) == (year, month)
             ])
+        if path in ("documents-archive/abonnement/90001/factures", "consommations/facturation/90001"):
+            return Response(204)
+        if path == "abonnements/90001/facturation/mensualisation/plan":
+            return Response(204)
         assert path == "consommations/90001/mensuelles", path
         if year in self.totals_status:
             return Response(self.totals_status[year])
@@ -171,7 +188,8 @@ class RealHome(IsolatedAsyncioTestCase):
         await self._start()
 
     async def _settle(self):
-        await self.hass.async_block_till_done()
+        # Saved readings are shown first: also wait for the sync that follows in the background.
+        await self.hass.async_block_till_done(wait_background_tasks=True)
         await self.hass.async_add_executor_job(get_instance(self.hass).block_till_done)
         await self.hass.async_block_till_done()
 
@@ -464,6 +482,77 @@ class CoreHistory(RealHome):
         await self._sync(date(2026, 3, 21))
         self.assertEqual(self._states()["last_sync"].attributes["sync_status"], "ok")
         self.assertEqual(self._states()["daily"].state, str(float(self.veolia.litres[date(2026, 3, 20)])))
+        await self._assert_history(WATER, self.veolia.litres)
+        await self._assert_history(COST, self._costs(5, 365))
+
+    async def _restart_while_veolia_is_slow(self):
+        """Home Assistant finishes starting although Veolia has not answered yet."""
+        self.veolia.hold = asyncio.Event()
+        await self._stop()
+        with patch.object(self, "_settle", self._settle_without_sync):
+            async with asyncio.timeout(20):
+                await self._start()
+        self.assertIs(self.entry.state, ConfigEntryState.LOADED)
+        self.assertIs(self.entry.runtime_data.first_sync_pending, True)
+
+    async def _settle_without_sync(self):
+        await self.hass.async_block_till_done()
+
+    async def test_restart_does_not_wait_for_veolia(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        self.hass.config_entries.async_update_entry(self.entry, options={
+            "price_per_m3": 4, "annual_fee": 365, "finances": True, "auto_forecast_price": True,
+        })
+        await self._settle()
+        before = self._states()
+        self._publish(date(2026, 3, 19), date(2026, 3, 20))
+        self.today = date(2026, 3, 21)
+
+        await self._restart_while_veolia_is_slow()
+        states = self._states()
+        self.assertEqual(states.keys(), before.keys())
+        for key in ("index", "daily", "weekly", "monthly", "monthly_cost", "forecast_month", "last_sync"):
+            self.assertEqual(states[key].state, before[key].state, key)
+        self.assertEqual(states["last_sync"].attributes["sync_status"], "ok")
+        self.assertNotIn("manual_available_at", states["last_sync"].attributes)
+        # Neither invoices nor the price they give are saved: unavailable, never empty or wrong.
+        for key in ("next_sync", "next_payment", "plan_active", "forecast_price_source", "forecast_month_cost"):
+            self.assertEqual(states[key].state, "unavailable", key)
+        with self.assertRaises(HomeAssistantError) as err:
+            await self.entry.runtime_data.async_request_refresh()
+        self.assertEqual(err.exception.translation_key, "refresh_busy")
+
+        self.veolia.hold.set()
+        self.veolia.hold = None
+        await self._settle()
+        states = self._states()
+        self.assertEqual(states["daily"].state, str(float(self.veolia.litres[date(2026, 3, 20)])))
+        for key in ("next_sync", "plan_active", "forecast_price_source", "forecast_month_cost"):
+            self.assertNotEqual(states[key].state, "unavailable", key)
+        await self._assert_history(WATER, self.veolia.litres)
+        await self._assert_history(COST, self._costs(4, 365))
+
+    async def test_settings_and_unload_during_the_first_sync(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        await self._set_price(4, 365)
+        await self._restart_while_veolia_is_slow()
+        with patch.object(self, "_settle", self._settle_without_sync):
+            await self._set_price(5, 365)
+        coordinator = self.entry.runtime_data
+        self.assertTrue(await self.hass.config_entries.async_unload(self.entry.entry_id))
+        self.assertEqual(coordinator.consecutive_failures, 0)
+        self.assertIs(self.entry.state, ConfigEntryState.NOT_LOADED)
+        requests = self.veolia.gets
+        self.veolia.hold.set()
+        self.veolia.hold = None
+        await self._settle()
+        self.assertEqual(self.veolia.gets, requests)  # The cancelled sync sends nothing more.
+
+        await self.hass.config_entries.async_setup(self.entry.entry_id)
+        await self._settle()
+        self.assertEqual(self._states()["last_sync"].attributes["sync_status"], "ok")
         await self._assert_history(WATER, self.veolia.litres)
         await self._assert_history(COST, self._costs(5, 365))
 

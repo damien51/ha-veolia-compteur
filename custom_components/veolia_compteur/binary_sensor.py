@@ -51,6 +51,11 @@ class PlanActive(CoordinatorEntity[VeoliaCoordinator], BinarySensorEntity):
         self.async_write_ha_state()
 
     @property
+    def available(self) -> bool:
+        """Unlike readings, the schedule is not saved: wait for the first sync."""
+        return super().available and not self.coordinator.first_sync_pending
+
+    @property
     def is_on(self) -> bool | None:
         return self.coordinator.finance_summary.get("plan_active")
 

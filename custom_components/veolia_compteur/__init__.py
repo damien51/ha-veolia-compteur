@@ -26,17 +26,18 @@ async def async_migrate_entry(hass: HomeAssistant, entry: VeoliaEntry) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
-    """Fetch the first readings before exposing sensors."""
+    """Expose the saved readings at once. Only a meter without any waits for Veolia."""
     coordinator = VeoliaCoordinator(hass, entry)
-    if await coordinator.async_restore():
-        # Show the last readings even if Veolia is down or asks to sign in again.
-        # The coordinator then handles retries and reauthentication as after any sync.
-        await coordinator.async_refresh()
-    else:
+    restored = await coordinator.async_restore()
+    if not restored:
         await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if restored:
+        # Home Assistant does not wait for a background task to finish starting, and cancels
+        # it on unload. The coordinator handles retries and reauthentication as after any sync.
+        entry.async_create_background_task(hass, coordinator.async_refresh(), f"{DOMAIN} first sync")
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: VeoliaEntry) -> None:

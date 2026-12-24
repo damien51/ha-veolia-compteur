@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import VeoliaEntry
-from .const import CONF_ANNUAL_FEE, CONF_PRICE_PER_M3, CONF_TARIFFS
+from .const import CONF_ANNUAL_FEE, CONF_AUTO_PRICE, CONF_PRICE_PER_M3, CONF_TARIFFS
 from .coordinator import VeoliaCoordinator
 from .finance import FORECAST_SOURCES, PRICE_MATCHES
 from .models import DailyAverage, PeriodChange, WeekSummary, tariff_on
@@ -30,6 +30,8 @@ CALENDAR_KEYS = YEAR_KEYS | {
     "monthly", "yearly", "monthly_change", "year_change", "previous_month",
     "month_delta", "year_delta", "year_percent", "average_month", "min_month", "max_month",
 }
+
+FORECAST_COSTS = frozenset({"forecast_month_cost", "forecast_year_cost", "forecast_average_cost"})
 
 # Redundant or specialised, and not shown by the companion card. Home Assistant only
 # reads this default when it first registers an entity: existing meters keep theirs.
@@ -267,7 +269,13 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
         if self._source_key in ("last_sync", "water_price"):
             return True
         if self._source_key in FINANCE_KEYS or self._source_key == "next_sync":
-            return super().available
+            return super().available and not self.coordinator.first_sync_pending
+        if (
+            self.coordinator.first_sync_pending and self.entity_description.key in FORECAST_COSTS
+            and self.coordinator.entry.options.get(CONF_AUTO_PRICE) is True
+        ):
+            # The automatic price needs the invoices: do not show the manual one in between.
+            return False
         return self.coordinator.data is not None
 
     async def async_added_to_hass(self) -> None:
