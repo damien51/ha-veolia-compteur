@@ -1,3 +1,11 @@
+# Veolia Compteur v1.22.0 — Démarrage sans attendre Veolia
+
+- Au démarrage de Home Assistant, les derniers relevés enregistrés s’affichent tout de suite et la synchronisation se fait en arrière-plan. Un site Veolia lent ou en panne ne retarde plus le démarrage.
+- Jusqu’à la fin de cette synchronisation, les factures, les mensualités et la prochaine synchronisation sont indisponibles. Les coûts prévisionnels le sont aussi si le tarif automatique est activé.
+- La toute première synchronisation d’un compteur attend toujours Veolia, car aucun relevé n’est encore enregistré.
+
+Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.21.1 — Prélèvement marqué payé en avance
 
 - Veolia peut marquer une mensualité comme payée avant sa date de prélèvement. Elle reste maintenant à venir jusqu’à cette date, au lieu d’être comptée comme payée et de laisser place à la suivante.
