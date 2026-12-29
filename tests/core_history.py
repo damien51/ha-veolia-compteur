@@ -730,6 +730,37 @@ class CoreHistory(RealHome):
         await self._assert_history(WATER, self.veolia.litres)
         await self._assert_history(COST, self._costs(4, 365))
 
+    async def test_interval_change_preserves_last_sync_timestamp(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        before = self._states()
+        gets = self.veolia.gets
+        shifted = dt_util.utcnow() + timedelta(hours=1)
+        with patch("homeassistant.util.dt.utcnow", return_value=shifted):
+            flow = self.hass.config_entries.options
+            result = await flow.async_init(self.entry.entry_id)
+            result = await flow.async_configure(result["flow_id"], {"next_step_id": "settings"})
+            result = await flow.async_configure(result["flow_id"], {"interval_hours": "12", "delay_limit": 4})
+            self.assertIs(result["type"], FlowResultType.CREATE_ENTRY)
+            await self._settle()
+        after = self._states()
+        self.assertEqual(after["last_sync"].state, before["last_sync"].state)
+        self.assertNotEqual(after["next_sync"].state, before["next_sync"].state)
+        self.assertEqual(self.veolia.gets, gets)
+
+    async def test_prior_year_failure_retries_on_next_sync(self):
+        self.veolia.contract_start = date(2025, 1, 1)
+        self._publish(date(2025, 1, 1), date(2025, 12, 31))
+        self._publish(date(2026, 1, 1), date(2026, 3, 18))
+        self.veolia.totals_status[2025] = 503
+        await self._add_meter()
+        self.assertEqual(self._states()["previous_year"].state, "unknown")
+
+        del self.veolia.totals_status[2025]
+        await self._sync()
+        expected = sum(v for d, v in self.veolia.litres.items() if d.year == 2025) / 1000
+        self.assertAlmostEqual(float(self._states()["previous_year"].state), expected)
+
 
 if __name__ == "__main__":
     main()

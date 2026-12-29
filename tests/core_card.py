@@ -81,12 +81,16 @@ class CoreCardYaml(RealHome):
     async def test_yaml_resources_are_not_modified(self):
         self._publish(date(2026, 3, 1), date(2026, 3, 18))
         self.hass.config.components.add("frontend")  # Its files are not installed everywhere tests run.
-        with patch.object(card, "add_extra_js_url") as add:
+        with (
+            patch.object(card, "add_extra_js_url") as add,
+            patch.object(card, "remove_extra_js_url") as remove,
+        ):
             await self._add_meter()
-        add.assert_called_once()
-        self.assertIn(card.CARD_URL, add.call_args.args[1])
-        self.assertEqual([r["url"] for r in self.hass.data[LOVELACE_DATA].resources.async_items()], [OTHER])
-        await self.hass.config_entries.async_remove(self.entry.entry_id)
+            add.assert_called_once()
+            self.assertIn(card.CARD_URL, add.call_args.args[1])
+            self.assertEqual([r["url"] for r in self.hass.data[LOVELACE_DATA].resources.async_items()], [OTHER])
+            await self.hass.config_entries.async_remove(self.entry.entry_id)
+            remove.assert_called_once_with(self.hass, add.call_args.args[1])
         self.assertEqual(self.hass.config_entries.async_entries(DOMAIN), [])
 
 

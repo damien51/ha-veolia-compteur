@@ -75,6 +75,14 @@ class CoordinatorHost:
         pass
 
 
+class TimestampCoordinatorHost(CoordinatorHost):
+    """Mirror TimestampDataUpdateCoordinator moving last_update_success_time."""
+
+    def async_set_updated_data(self, data):
+        self.last_update_success_time = datetime.now(UTC)
+        super().async_set_updated_data(data)
+
+
 class EntityHost:
     def __class_getitem__(cls, coordinator):
         return cls
@@ -134,7 +142,10 @@ with patch.dict(sys.modules, {
     "homeassistant.util": SimpleNamespace(dt=MagicMock()),
     "homeassistant.helpers.selector": selectors,
     "homeassistant.helpers.update_coordinator": SimpleNamespace(
-        UpdateFailed=UpdateFailed, TimestampDataUpdateCoordinator=CoordinatorHost, CoordinatorEntity=EntityHost,
+        UpdateFailed=UpdateFailed,
+        DataUpdateCoordinator=CoordinatorHost,
+        TimestampDataUpdateCoordinator=TimestampCoordinatorHost,
+        CoordinatorEntity=EntityHost,
     ),
     f"{package.__name__}.statistics": MagicMock(),
 }):
@@ -856,3 +867,44 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(slots), 3)
         self.assertGreater(polling.retry_delay(2, None, "a"), polling.retry_delay(1, None, "a"))
         self.assertLess(polling.retry_delay(100, None, "a"), 86500)
+
+    def test_coordinator_detaches_session_on_unload(self):
+        meter = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        self.assertFalse(self.transport.call_args.kwargs["auto_cleanup"])
+        callbacks = [call.args[0] for call in self.entry.async_on_unload.call_args_list]
+        self.assertIn(meter._client.clear_credentials, callbacks)
+        self.assertIn(meter._client.session.detach, callbacks)
+
+    async def test_clearing_base_price_hides_water_price_but_keeps_history_removable(self):
+        self.entry.options = {
+            "tariff_history": {"2026-01-01": {"price_per_m3": 4.2, "annual_fee": 100.0}},
+        }
+        self.entry.runtime_data = coordinator.VeoliaCoordinator(self.hass, self.entry)
+        entities = []
+        await sensor.async_setup_entry(self.hass, self.entry, entities.extend)
+        water_price = next(e for e in entities if e.entity_description.key == "water_price")
+        self.assertIsNone(water_price.native_value)
+
+        opts = flow.VeoliaOptionsFlow()
+        opts.config_entry = self.entry
+        opts.async_show_menu = dict
+        self.assertIn("history", (await opts.async_step_init())["menu_options"])
+        self.assertEqual((await opts.async_step_manage())["menu_options"], ["remove"])
+
+    async def test_settings_error_preserves_submitted_values(self):
+        opts = flow.VeoliaOptionsFlow()
+        opts.config_entry = self.entry
+        opts.async_show_form = dict
+        captured = {}
+
+        def capture(schema, values):
+            captured.update(values)
+            return schema
+
+        opts.add_suggested_values_to_schema = capture
+        submitted = {"interval_hours": "12", "delay_limit": 7, "price_per_m3": -1}
+        result = await opts.async_step_settings(submitted)
+        self.assertEqual(result["errors"]["price_per_m3"], "invalid_price")
+        self.assertEqual(captured["price_per_m3"], -1)
+        self.assertEqual(captured["delay_limit"], 7)
+        self.assertEqual(captured["interval_hours"], "12")
