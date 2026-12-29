@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.lovelace.const import LOVELACE_DATA, MODE_STORAGE
 from homeassistant.core import HomeAssistant
@@ -35,8 +35,10 @@ async def async_add_card(hass: HomeAssistant) -> None:
     """Load the card in every dashboard. The version in the address renews the browsers' cache."""
     integration = await async_get_integration(hass, DOMAIN)
     url = f"{CARD_URL}?v={integration.version}"
-    lovelace = hass.data[LOVELACE_DATA]
-    async with hass.data[LOCK]:
+    lovelace = hass.data.get(LOVELACE_DATA)
+    if lovelace is None:
+        return
+    async with hass.data.setdefault(LOCK, asyncio.Lock()):
         await lovelace.resources.async_get_info()  # Reads the saved resources if nobody has yet.
         items = list(lovelace.resources.async_items())
         ours = next((item for item in items if _is_ours(item["url"])), None)
@@ -67,9 +69,15 @@ async def async_remove_card(hass: HomeAssistant) -> None:
     """Take the resource back with the last meter."""
     ir.async_delete_issue(hass, DOMAIN, SEPARATE_CARD_ISSUE)
     lovelace = hass.data.get(LOVELACE_DATA)
-    if lovelace is None or lovelace.resource_mode != MODE_STORAGE:
+    if lovelace is None:
         return
-    await lovelace.resources.async_get_info()
-    for item in list(lovelace.resources.async_items()):
-        if _is_ours(item["url"]):
-            await lovelace.resources.async_delete_item(item["id"])
+    async with hass.data.setdefault(LOCK, asyncio.Lock()):
+        if lovelace.resource_mode != MODE_STORAGE:
+            if "frontend" in hass.config.components:
+                integration = await async_get_integration(hass, DOMAIN)
+                remove_extra_js_url(hass, f"{CARD_URL}?v={integration.version}")
+            return
+        await lovelace.resources.async_get_info()
+        for item in list(lovelace.resources.async_items()):
+            if _is_ours(item["url"]):
+                await lovelace.resources.async_delete_item(item["id"])

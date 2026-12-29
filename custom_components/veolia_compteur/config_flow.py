@@ -362,8 +362,8 @@ class VeoliaOptionsFlow(OptionsFlow):
         menu = ["settings", "alerts", "finances"]
         if options.get(CONF_PRICE_PER_M3) is not None:
             menu.append("add")
-            if options.get(CONF_TARIFFS):
-                menu.append("history")
+        if options.get(CONF_TARIFFS):
+            menu.append("history")
         return self.async_show_menu(step_id="init", menu_options=menu)
 
     async def async_step_finances(self, user_input=None):
@@ -459,7 +459,12 @@ class VeoliaOptionsFlow(OptionsFlow):
         )
 
     async def async_step_manage(self, user_input=None):
-        return self.async_show_menu(step_id="manage", menu_options=["edit", "remove"])
+        actions = (
+            ["edit", "remove"]
+            if self.config_entry.options.get(CONF_PRICE_PER_M3) is not None
+            else ["remove"]
+        )
+        return self.async_show_menu(step_id="manage", menu_options=actions)
 
     async def async_step_remove(self, user_input=None):
         history = self._history
@@ -595,6 +600,7 @@ class VeoliaOptionsFlow(OptionsFlow):
                     CONF_DELAY_LIMIT: DEFAULT_DELAY_LIMIT,
                     CONF_ANNUAL_FEE: 0.0,
                     **self.config_entry.options,
+                    **(user_input or {}),
                 },
             ),
             errors=errors,

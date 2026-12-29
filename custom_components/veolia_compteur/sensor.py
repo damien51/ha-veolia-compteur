@@ -320,8 +320,10 @@ class VeoliaSensor(CoordinatorEntity[VeoliaCoordinator], SensorEntity):
             return self.coordinator.data.audit[self._source_key]
         if self._source_key == "water_price":
             options = self.coordinator.entry.options
+            if (price := options.get(CONF_PRICE_PER_M3)) is None:
+                return None
             return tariff_on(
-                dt_util.now().date(), options.get(CONF_PRICE_PER_M3),
+                dt_util.now().date(), price,
                 options.get(CONF_ANNUAL_FEE, 0.0), options.get(CONF_TARIFFS),
             )[0]
         if self._source_key == "last_sync":

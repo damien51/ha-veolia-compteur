@@ -17,7 +17,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, Ho
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import TimestampDataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    TimestampDataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 
 from . import finance, sessions
@@ -133,10 +137,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         except (KeyError, TypeError, ValueError):
             raise ConfigEntryError("Portail ou abonnement Veolia invalide") from None
         self._client = _client(
-            hass, entry.data, auto_cleanup=True,
+            hass, entry.data, auto_cleanup=False,
             auth=sessions.claim(hass, entry.unique_id, entry.data),
         )
         entry.async_on_unload(self._client.clear_credentials)
+        entry.async_on_unload(self._client.session.detach)
         self._store = snapshot_store(hass, entry.entry_id)
         self._snapshot: dict | None = None
         self._volumes: dict[date, float] = {}
@@ -216,9 +221,14 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
 
     def reschedule(self) -> None:
         """Changing a preference should not request a login or reset a failed poll."""
-        if self._interval != interval_hours(self.entry.options) and self.last_update_success:
+        if (
+            self._interval != interval_hours(self.entry.options)
+            and self.last_update_success
+            and not self.first_sync_pending
+        ):
             self._set_delay()
-            self.async_set_updated_data(self.data)
+            # Re-arm the poll timer without moving last_update_success_time forward.
+            DataUpdateCoordinator.async_set_updated_data(self, self.data)
         else:
             self.async_update_listeners()
 
@@ -539,8 +549,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
                         self._backoff.defer(self.hass, self.entry.entry_id, exc.retry_after)
                     prior = (self._prior_months[1] if self._prior_months and
                              self._prior_months[0].year == today.year else [])
-                self._prior_months = (today, prior)
-            monthly = [*self._prior_months[1], *monthly]
+                else:
+                    self._prior_months = (today, prior)
+            else:
+                prior = self._prior_months[1]
+            monthly = [*prior, *monthly]
 
         recorded = restore_dates(previous) if migrating else previous
         data, volumes = parse_readings(
