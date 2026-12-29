@@ -6,7 +6,7 @@
 
 Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les volumes sont enregistrés **à la date indiquée par Veolia**, même s’ils sont publiés plusieurs jours plus tard.
 
-Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais. Une [carte compagnon](#la-carte-compagnon) affiche les relevés dans vos tableaux de bord. [English summary](#english-summary)
+Intégration communautaire indépendante de Veolia, en lecture seule. Interface en français et en anglais. Une [carte](#la-carte) pour vos tableaux de bord est incluse. [English summary](#english-summary)
 
 ![Trente jours de consommation dans le tableau Énergie](docs/images/energie.png)
 
@@ -50,15 +50,20 @@ Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compte
 
 Veolia France (`eau.veolia.fr`) et 13 portails régionaux : Atlantic’Eau, BRIVAL – Ouest Briard, C Mon O, Calléo, Eau de Toulouse Métropole, Eau du Coquelicot, Eaux de Dinan, Nantes Métropole, Odici, Perpignan Méditerranée, So’Bass, Valyo et Vendée Eau (secteurs gérés par Veolia). La connexion et la télérelève restent à confirmer selon les contrats régionaux. [Adresses des portails et détails](docs/portails.md)
 
-## La carte compagnon
+## La carte
 
-**[Veolia Compteur Card](https://github.com/damien51/ha-veolia-compteur-card)** affiche vos relevés dans vos tableaux de bord : jour, semaine, mois, année et factures, en litres, en m³ ou en euros. Des flèches permettent de revenir sur les périodes passées. Elle est facultative et s’installe séparément, après l’intégration.
+La carte **Veolia Compteur** est livrée avec l’intégration : rien d’autre à installer. Elle affiche vos relevés dans vos tableaux de bord : jour, semaine, mois, année et factures, en litres, en m³ ou en euros. Des flèches permettent de revenir sur les périodes passées.
+
+1. Une fois le compteur configuré, rechargez votre navigateur.
+2. Modifiez un tableau de bord, puis choisissez **Ajouter une carte → Veolia Compteur**.
 
 ![Carte affichant le coût de chaque jour du mois de novembre](docs/images/carte-mois-passe.png)
 
 <img src="docs/images/carte-jour.png" width="320" alt="Carte sur mobile, thème sombre, avec la dernière journée publiée">
 
-[![Installer la carte depuis le Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur-card&category=plugin) [Installation et réglages de la carte](https://github.com/damien51/ha-veolia-compteur-card#readme)
+**Vous aviez installé la carte séparément ?** Retirez l’ancienne : [marche à suivre](docs/carte.md#ancienne-carte). Vos tableaux de bord ne changent pas.
+
+[Vues, options, mode discret et dépannage de la carte](docs/carte.md)
 
 ## Réglages
 
@@ -107,7 +112,7 @@ Les horaires et les délais sont modifiables. Avec plusieurs compteurs, créez u
 
 ## Désinstallation
 
-1. Dans **Paramètres → Appareils et services → Veolia Compteur**, ouvrez le menu de chaque abonnement et choisissez **Supprimer**. Les identifiants et les derniers relevés enregistrés par l’intégration sont effacés de la configuration.
+1. Dans **Paramètres → Appareils et services → Veolia Compteur**, ouvrez le menu de chaque abonnement et choisissez **Supprimer**. Les identifiants et les derniers relevés enregistrés par l’intégration sont effacés de la configuration. La carte est retirée avec le dernier abonnement ; supprimez-la aussi de vos tableaux de bord.
 2. Retirez **Veolia Compteur** du Marketplace, ou supprimez le dossier `custom_components/veolia_compteur` après une installation manuelle.
 3. Redémarrez Home Assistant.
 
@@ -123,6 +128,6 @@ Si la connexion échoue, vérifiez l’accès au portail sélectionné et les é
 
 Veolia Compteur brings the daily water readings of French Veolia customer portals into Home Assistant: consumption, comparisons, estimated costs, forecasts, delayed alerts and the Energy dashboard. It is an independent, read-only community integration, available in English and French.
 
-You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, add `https://github.com/damien51/ha-veolia-compteur` from its link, install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The optional [companion card](https://github.com/damien51/ha-veolia-compteur-card) shows the readings on your dashboards. Three automation blueprints (leak, overdue reading, upcoming payment) can be imported from the Notifications section; their texts are in French. To remove the integration, delete its entries there, remove it from the Marketplace and restart.
+You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, add `https://github.com/damien51/ha-veolia-compteur` from its link, install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The integration also ships its dashboard card: reload your browser, then add **Veolia Compteur** from the card picker. If you had installed the card separately, remove that copy. Three automation blueprints (leak, overdue reading, upcoming payment) can be imported from the Notifications section; their texts are in French. To remove the integration, delete its entries there, remove it from the Marketplace and restart.
 
 [Licence MIT](LICENSE)

@@ -63,7 +63,9 @@ from .portals import PORTALS
 
 CREDENTIAL_FIELDS = {
     probatio.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL)),
-    probatio.Required(probatio.Secret(CONF_PASSWORD)): str,
+    probatio.Required(probatio.Secret(CONF_PASSWORD)): TextSelector(
+        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+    ),
 }
 
 

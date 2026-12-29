@@ -94,6 +94,12 @@
       "reauth_successful": "Connexion à Veolia rétablie."
     }
   },
+  "issues": {
+    "separate_card": {
+      "title": "La carte Veolia est maintenant incluse",
+      "description": "Veolia Compteur fournit maintenant sa carte de tableau de bord, mais celle que vous aviez installée séparément est toujours chargée. Une ancienne copie peut masquer la nouvelle.\n\nRetirez **Veolia Compteur Card** du Marketplace, ou sa ligne dans **Paramètres → Tableaux de bord → ⋮ → Ressources** après une installation manuelle. Redémarrez ensuite Home Assistant et rechargez votre navigateur. Les cartes de vos tableaux de bord restent en place."
+    }
+  },
   "options": {
     "step": {
       "init": {

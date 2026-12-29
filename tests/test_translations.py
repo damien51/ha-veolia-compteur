@@ -76,3 +76,8 @@ class TranslationTests(unittest.TestCase):
         for key in ("domain", "name", "version", "config_flow", "iot_class"):
             self.assertIn(key, manifest)
             self.assertTrue(manifest[key] not in (None, ""))
+
+    def test_card_shows_the_integration_version(self) -> None:
+        manifest = json.loads((COMPONENT / "manifest.json").read_text(encoding="utf-8"))
+        card = (COMPONENT / "www/ha-veolia-compteur-card.js").read_text(encoding="utf-8")
+        self.assertIn(f'const VERSION = "{manifest["version"]}";', card)
