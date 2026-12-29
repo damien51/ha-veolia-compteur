@@ -52,6 +52,9 @@ with sync_playwright() as pw:
             card.locator('[data-period="1"]').tap()
             card.locator(".col").first.tap()
         else:
+            card.locator('[data-period="0"]').focus()
+            page.keyboard.press("ArrowRight")
+            expect(card.locator('[data-period="1"]')).to_be_focused()
             card.locator('[data-period="1"]').click()
             card.locator(".col").first.focus()
             page.keyboard.press("ArrowRight")
@@ -84,6 +87,8 @@ with sync_playwright() as pw:
             page.keyboard.press("Enter")
             expect(card.locator(".when")).to_contain_text("1 juin – 7 juin")
             expect(card.locator(".value")).to_contain_text("0,770")
+            expect(card.locator(".gauge")).to_have_count(0)
+            expect(card.locator(".reading")).to_contain_text("Moyenne · 110 L/j")
             # June 1 is the first reading: the focus moves to the arrow that still works.
             expect(card.locator('[data-step="-1"]')).to_be_disabled()
             expect(card.locator('[data-step="1"]')).to_be_focused()
