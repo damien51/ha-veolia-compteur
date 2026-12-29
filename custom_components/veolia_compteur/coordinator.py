@@ -12,7 +12,7 @@ from aiohttp import DummyCookieJar
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -144,6 +144,7 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         entry.async_on_unload(self._client.session.detach)
         self._store = snapshot_store(hass, entry.entry_id)
         self._snapshot: dict | None = None
+        self._synced: datetime | None = None
         self._volumes: dict[date, float] = {}
         self._months: dict[date, list[dict]] = {}
         self._prior_months: tuple[date, list[dict]] | None = None
@@ -218,6 +219,14 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             timedelta(seconds=max(0, ceil(self._backoff.retry_at - monotonic()) + 1)),
         )
         self._next_poll = now.astimezone(UTC) + self.update_interval
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Align the live sync timestamp with the saved snapshot before notifying entities."""
+        if self._synced is not None:
+            self.last_update_success_time = self._synced
+            self._synced = None
+        super().async_update_listeners()
 
     def reschedule(self) -> None:
         """Changing a preference should not request a login or reset a failed poll."""
@@ -470,9 +479,11 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
             self._manual_available_at = dt_util.now().astimezone(UTC) + timedelta(seconds=delay)
         self._backoff.success(self.hass, self.entry.entry_id)
         self._set_delay()
+        synced = dt_util.utcnow()
+        self._synced = synced
         if self._snapshot is not None:
             # Store logs a failed write itself: the readings are still good to show.
-            await self._store.async_save(self._snapshot)
+            await self._store.async_save({"synced": synced.isoformat(), **self._snapshot})
         return data
 
     def auth_report(self) -> dict:
@@ -564,7 +575,6 @@ class VeoliaCoordinator(TimestampDataUpdateCoordinator[MeterData]):
         self._months = months
         self._correction_day = today
         self._snapshot = {
-            "synced": dt_util.utcnow().isoformat(),
             "day": today.isoformat(),
             "contract_start": first_day.isoformat(),
             **snapshot_rows(daily, monthly),
