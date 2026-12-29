@@ -10,7 +10,7 @@ La carte est livrée avec l’intégration, qui la déclare dans les ressources 
 
 ## Ancienne carte
 
-Jusqu’à la version 1.22.0 de l’intégration, la carte s’installait séparément. Si vous l’aviez fait, Home Assistant affiche un avertissement dans **Paramètres → Système → Réparations**, car l’ancienne copie peut masquer la nouvelle.
+Jusqu’à la version 1.22.0 de l’intégration, la carte s’installait séparément. Si vous l’aviez fait, Home Assistant affiche un avertissement dans **Paramètres → Corrections**, car l’ancienne copie peut masquer la nouvelle.
 
 1. Mettez d’abord l’intégration à jour et redémarrez Home Assistant.
 2. Retirez **Veolia Compteur Card** du Marketplace. Après une installation manuelle, supprimez sa ligne dans **Paramètres → Tableaux de bord → ⋮ → Ressources**, puis le fichier dans `www/`. Si vous utilisiez `frontend.extra_module_url`, retirez-y aussi la ligne.
