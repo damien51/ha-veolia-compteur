@@ -6,7 +6,7 @@ Recorder and its SQLite database are the real ones.
 """
 
 import asyncio
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -760,6 +760,32 @@ class CoreHistory(RealHome):
         await self._sync()
         expected = sum(v for d, v in self.veolia.litres.items() if d.year == 2025) / 1000
         self.assertAlmostEqual(float(self._states()["previous_year"].state), expected)
+
+    async def test_restored_last_sync_matches_before_restart_across_second_boundary(self):
+        self._publish(date(2026, 3, 1), date(2026, 3, 18))
+        await self._add_meter()
+        self._publish(date(2026, 3, 19), date(2026, 3, 19))
+        coordinator = self.entry.runtime_data
+        clock = [datetime(2026, 3, 20, 11, 0, 0, tzinfo=UTC)]
+        save = coordinator._store.async_save
+
+        async def slow_save(data):
+            await save(data)
+            clock[0] += timedelta(seconds=2)
+
+        with (
+            patch("homeassistant.util.dt.utcnow", side_effect=lambda: clock[0]),
+            patch.object(coordinator._store, "async_save", side_effect=slow_save),
+        ):
+            await self._sync()
+        before = self._states()["last_sync"].state
+        self.assertEqual(before, "2026-03-20T11:00:00+00:00")
+
+        await self._restart_while_veolia_is_slow()
+        self.assertEqual(self._states()["last_sync"].state, before)
+        self.veolia.hold.set()
+        self.veolia.hold = None
+        await self._settle()
 
 
 if __name__ == "__main__":
