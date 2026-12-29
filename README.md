@@ -2,7 +2,7 @@
 
 # Veolia Compteur pour Home Assistant
 
-[![Ajouter Veolia Compteur au Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur&category=integration)
+[![Ouvrir Veolia Compteur dans le Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=damien51&repository=ha-veolia-compteur&category=integration)
 
 Suivez votre consommation d’eau, comparez les mêmes jours d’une période à l’autre et estimez vos dépenses. Les volumes sont enregistrés **à la date indiquée par Veolia**, même s’ils sont publiés plusieurs jours plus tard.
 
@@ -21,28 +21,33 @@ Intégration communautaire indépendante de Veolia, en lecture seule. Interface 
 
 ## Installation
 
-1. Dans Home Assistant, ouvrez **Paramètres → Marketplace → Ajouter depuis un lien**. Connectez GitHub si demandé.
-2. Collez l’adresse suivante et choisissez **Intégration** si le type est demandé :
-
-   ```text
-   https://github.com/damien51/ha-veolia-compteur
-   ```
-
-3. Ouvrez **Veolia Compteur**, installez la dernière version, puis redémarrez Home Assistant.
-4. **Après le redémarrage**, cliquez sur le bouton ci-dessous ou recherchez **Veolia Compteur** dans **Paramètres → Appareils et services → Ajouter une intégration**.
+1. Dans Home Assistant, ouvrez **Paramètres → Marketplace** et recherchez **Veolia Compteur**. Connectez GitHub si demandé.
+2. Ouvrez **Veolia Compteur**, installez la dernière version, puis redémarrez Home Assistant.
+3. **Après le redémarrage**, cliquez sur le bouton ci-dessous ou recherchez **Veolia Compteur** dans **Paramètres → Appareils et services → Ajouter une intégration**.
 
    [![Configurer Veolia Compteur dans Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=veolia_compteur)
 
-5. Choisissez votre portail, ou cherchez-le par commune, puis saisissez les identifiants de votre espace client. Si Veolia demande un code de vérification, saisissez celui reçu par e-mail ou SMS, ou fourni par votre application d’authentification.
+4. Choisissez votre portail, ou cherchez-le par commune, puis saisissez les identifiants de votre espace client. Si Veolia demande un code de vérification, saisissez celui reçu par e-mail ou SMS, ou fourni par votre application d’authentification.
 
 <img src="docs/images/connexion.png" width="450" alt="Formulaire de connexion avec une explication sous chaque champ">
 
 Pour un autre abonnement, répétez **Ajouter une intégration**.
 
 <details>
+<summary>Ajouter depuis un lien (si l’intégration n’apparaît pas dans le Marketplace)</summary>
+
+Dans **Paramètres → Marketplace → Ajouter depuis un lien**, collez l’adresse suivante et choisissez **Intégration** si le type est demandé, puis suivez les étapes 2 à 4 :
+
+```text
+https://github.com/damien51/ha-veolia-compteur
+```
+
+</details>
+
+<details>
 <summary>Installation manuelle</summary>
 
-Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 4 et 5.
+Téléchargez [veolia_compteur.zip](https://github.com/damien51/ha-veolia-compteur/releases/latest/download/veolia_compteur.zip) sur la [page des versions](https://github.com/damien51/ha-veolia-compteur/releases/latest). Décompressez l’archive et copiez le dossier `veolia_compteur` dans `custom_components` de votre dossier de configuration. Le chemin doit être `custom_components/veolia_compteur/manifest.json`, sans dossier intermédiaire. Redémarrez Home Assistant, puis suivez les étapes 3 et 4.
 
 </details>
 
@@ -128,6 +133,6 @@ Si la connexion échoue, vérifiez l’accès au portail sélectionné et les é
 
 Veolia Compteur brings the daily water readings of French Veolia customer portals into Home Assistant: consumption, comparisons, estimated costs, forecasts, delayed alerts and the Energy dashboard. It is an independent, read-only community integration, available in English and French.
 
-You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, add `https://github.com/damien51/ha-veolia-compteur` from its link, install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The integration also ships its dashboard card: reload your browser, then add **Veolia Compteur** from the card picker. If you had installed the card separately, remove that copy. Three automation blueprints (leak, overdue reading, upcoming payment) can be imported from the Notifications section; their texts are in French. To remove the integration, delete its entries there, remove it from the Marketplace and restart.
+You need Home Assistant 2026.12 or later and a remotely read meter with **daily** readings in your Veolia account. In **Settings → Marketplace**, search for **Veolia Compteur** (or add `https://github.com/damien51/ha-veolia-compteur` from a link if it is not listed yet), install it, restart, then add **Veolia Compteur** in **Settings → Devices & services**. Each field is explained in the setup forms. The integration also ships its dashboard card: reload your browser, then add **Veolia Compteur** from the card picker. If you had installed the card separately, remove that copy. Three automation blueprints (leak, overdue reading, upcoming payment) can be imported from the Notifications section; their texts are in French. To remove the integration, delete its entries there, remove it from the Marketplace and restart.
 
 [Licence MIT](LICENSE)
