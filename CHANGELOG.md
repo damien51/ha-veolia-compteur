@@ -1,3 +1,14 @@
+# Veolia Compteur v1.23.1 — Correctifs et améliorations de la carte
+
+- Changer la fréquence de synchronisation ne modifie plus l’heure de la dernière synchronisation réussie.
+- Si le chargement des totaux de l’année précédente échoue temporairement, il est retenté dès la synchronisation suivante au lieu d’attendre 7 jours.
+- La session réseau est détachée proprement au rechargement de l’intégration, et le verrou de ressource de la carte est partagé à la suppression (avec retrait de l’URL supplémentaire en mode YAML).
+- Si vous supprimez le prix de base au m³, le capteur **Prix de l’eau** redevient inconnu et le menu **Historique des tarifs** reste accessible pour supprimer d’anciens tarifs datés ; les valeurs saisies dans les réglages sont conservées en cas d’erreur.
+- Carte **Veolia Compteur** : la ligne « Prix moyen TTC estimé » n’affiche plus de tiret inutile quand le prix est confirmé, les périodes passées masquent la goutte vide et affichent la moyenne journalière, les week-ends sont discrètement repérés sur le graphique mensuel, le bouton d’actualisation tourne pendant la synchronisation, les onglets se parcourent au clavier et l’éditeur affiche le nom des appareils.
+- Les étapes d’installation du README mettent la recherche directe dans le Marketplace en premier.
+
+Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.23.0 — La carte est incluse
 
 - La carte pour vos tableaux de bord est maintenant livrée avec l’intégration et se met à jour avec elle. Elle reprend la version 1.8.1 de Veolia Compteur Card, sans changement d’affichage. [Présentation et réglages](https://github.com/damien51/ha-veolia-compteur/blob/main/docs/carte.md)
