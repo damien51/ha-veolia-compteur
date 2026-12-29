@@ -1,0 +1,40 @@
+name: Release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.23.1)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Check version matches tag
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          tag = os.environ["TAG"]
+          version = json.loads(pathlib.Path("custom_components/veolia_compteur/manifest.json").read_text())["version"]
+          assert tag == f"v{version}", f"Tag {tag!r} does not match manifest version {version!r}"
+          PY
+      - name: Build veolia_compteur.zip
+        run: |
+          (cd custom_components && zip -r -X ../veolia_compteur.zip veolia_compteur -x '*/__pycache__/*' '*/.DS_Store')
+          unzip -l veolia_compteur.zip
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" veolia_compteur.zip --clobber
