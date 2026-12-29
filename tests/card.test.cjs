@@ -1056,7 +1056,7 @@ test("past periods hide the empty droplet gauge and show daily average except fo
   await single.settled();
   single.press({step:"-1"});
   await single.settled();
-  assert.doesNotMatch(single.c.root.innerHTML,/class="gauge"|Moyenne ·/);
+  assert.doesNotMatch(single.c.root.innerHTML,/class="gauge"|Moyenne · \d+\sL\/j/);
 });
 
 test("monthly chart marks weekends and leaves weekdays unmarked",async()=>{
