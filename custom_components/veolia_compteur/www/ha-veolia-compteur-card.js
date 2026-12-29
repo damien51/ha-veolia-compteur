@@ -635,7 +635,11 @@ ha-card.compact{padding:12px clamp(12px,4cqw,16px)}
  .value{font-size:clamp(38px,7cqw,61px)}.value.long{font-size:clamp(27px,5cqw,46px)}.value.wide{font-size:clamp(23px,4cqw,36px)}
  .status .chip{flex-grow:0;padding-inline:16px}.pair{margin-top:12px}
 }
-@media(prefers-reduced-motion:reduce){.swell,.back{animation:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.refresh.busy .icon{animation:spin 1s linear infinite}
+.dense .col.weekend::after{content:'';position:absolute;bottom:2px;width:3px;height:3px;border-radius:50%;background:var(--muted);opacity:.55}
+.compact .col.weekend::after{display:none}
+@media(prefers-reduced-motion:reduce){.swell,.back,.refresh.busy .icon{animation:none}}
 `;
 
 const calendar = zone => new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});
@@ -715,9 +719,9 @@ class VeoliaCard extends HTMLElement {
     this.root=this.shadowRoot.querySelector("ha-card");
     this.root.addEventListener("click",event=>this.keep(()=>this.action(event)));
     // Finances stay folded on phones and open on wide cards.
-    new ResizeObserver(()=>{
+    this.resizeObserver=typeof ResizeObserver==="undefined"?null:new ResizeObserver(()=>{
       if (this.ids && this.tab===periods.length && this.wide!==this.isWide()) this.render();
-    }).observe(this);
+    });
     for (const type of ["pointerover","focusin"]) {
       this.root.addEventListener(type,e=>{
         const col=e.target.closest(".col");
@@ -733,6 +737,13 @@ class VeoliaCard extends HTMLElement {
       if (col) this.pick(col);
     });
     this.root.addEventListener("keydown",event=>{
+      const tabBtn=event.target.closest(".tabs button");
+      if (tabBtn && (event.key==="ArrowLeft" || event.key==="ArrowRight")) {
+        event.preventDefault();
+        const next=event.key==="ArrowLeft"?tabBtn.previousElementSibling:tabBtn.nextElementSibling;
+        if (next?.matches("button")) next.focus();
+        return;
+      }
       const col=event.target.closest(".col");
       if (!col) return;
       if (event.key==="Escape") this.clearTip();
@@ -807,9 +818,11 @@ class VeoliaCard extends HTMLElement {
   }
   getGridOptions() { return {columns:12,rows:"auto",min_columns:6}; }
   connectedCallback() {
+    this.resizeObserver?.observe(this);
     if (this.h && this.cfg) this.update();
   }
   disconnectedCallback() {
+    this.resizeObserver?.disconnect();
     clearTimeout(this.timer);
     this.message="";
     this.busy=false;
@@ -956,7 +969,7 @@ class VeoliaCard extends HTMLElement {
   }
   // Past periods have no sensor. Add up the daily statistics behind the chart.
   pastTotal() {
-    if (!this.rows) return {volume:null,cost:null,missing:0};
+    if (!this.rows) return {volume:null,cost:null,missing:0,days:0};
     const [start,end]=span(this.past,this.tab),first=this.firstDay();
     let litres=0,cost=null,days=0,expected=0;
     for (let day=first>start?first:start;first && day<=end && day<=this.latest;day=shift(day,1)) {
@@ -965,7 +978,7 @@ class VeoliaCard extends HTMLElement {
       if (row?.L!=null) {litres+=row.L;days++;}
       if (row?.["€"]!=null) cost=(cost ?? 0)+row["€"];
     }
-    return {volume:days?litres/1000:null,cost:days?cost:null,missing:expected-days};
+    return {volume:days?litres/1000:null,cost:days?cost:null,missing:expected-days,days};
   }
   // Daily alert threshold in the chosen unit. It follows recent usage, so it says nothing about the past.
   threshold() {
@@ -1019,9 +1032,10 @@ class VeoliaCard extends HTMLElement {
       const partial=value!=null && incomplete(date);
       const yearAgo=lastYear(date);
       const priorDay=this.tab===1?shift(date,-7):this.tab===2 && validDay(yearAgo)?yearAgo:null;
+      const dow=new Date(date+"T12:00:00Z").getUTCDay();
       return {date,value,over:limit!=null && value!=null && value>limit,previous:priorDay?read(priorDay):null,
         previousPartial:priorDay && incomplete(priorDay),
-        partial,fixedOnly:partial && missing.has(date),
+        partial,fixedOnly:partial && missing.has(date),weekend:this.tab===2 && (dow===0 || dow===6),
         label,name:when(date,lang,{day:"numeric",month:"short"}),future:date>d || !!first && date<first};
     });
   }
@@ -1090,7 +1104,7 @@ class VeoliaCard extends HTMLElement {
           ? `\n${previous} · ${amount(p.previous,this.chosen,this.lang)}${p.previousPartial?" · "+t.partial:p.running?" · "+t.fullMonth:""}` : "";
         const text=`${p.name} · ${value}${note && p.value!=null?" · "+note:""}${p.over?" · "+t.over:""}${reference}`;
         const kind=p.future?"future":p.value==null?"na":p.partial?"incomplete":p.value===0?"zero":"";
-        return `<button class="col ${i===last?"hot":""}" data-point="${i}" ${opens && p.value!=null?`data-open="${p.date}"`:""} aria-label="${escape(text)}" ${p.future?"disabled":""}>
+        return `<button class="col ${i===last?"hot":""}${p.weekend?" weekend":""}" data-point="${i}" ${opens && p.value!=null?`data-open="${p.date}"`:""} aria-label="${escape(text)}" ${p.future?"disabled":""}>
           <i class="${kind}${p.over?" over":""}" ${kind && kind!=="incomplete"?"":`style="--ratio:${Math.max(0,p.value/top)}"`}>${data.length===7 && !p.future && p.value!=null?`<em>${fmt(p.value,this.lang,unitDigits)}</em>`:""}</i><span>${p.label}</span></button>`;
       }).join("")}
       ${curve?`<svg class="trend" viewBox="0 0 100 100" preserveAspectRatio="none"><path fill="none" stroke="var(--fg)" stroke-width="1.5" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" opacity=".8" d="${curve}"/></svg>`:""}
@@ -1440,7 +1454,9 @@ class VeoliaCard extends HTMLElement {
     if (!priceKeys.some(key=>this.ids[key])) return "";
     const {t,lang}=this, rows=[];
     if (this.ids.price_match) rows.push(this.priceStatus("price_match",t.priceReliability));
-    if (this.ids.estimated_invoice_price) rows.push(this.financeLine("estimated_invoice_price",t.priceEstimate,unitPrice(this.num("estimated_invoice_price"),lang)));
+    if (this.ids.estimated_invoice_price && (this.state("price_match")!=="confirmed" || this.num("estimated_invoice_price")!=null)) {
+      rows.push(this.financeLine("estimated_invoice_price",t.priceEstimate,unitPrice(this.num("estimated_invoice_price"),lang)));
+    }
     if (this.ids.estimated_variable_price) rows.push(this.financeLine("estimated_variable_price",t.priceExcludingFee,unitPrice(this.num("estimated_variable_price"),lang)));
     if (this.ids.forecast_price_source) rows.push(this.priceStatus("forecast_price_source",t.priceForecast));
     return `${rows.join("")}<small class="note">${t.priceFootnote}</small>`;
@@ -1536,7 +1552,7 @@ class VeoliaCard extends HTMLElement {
       <header><div class="brand">${logo}</div>
         <div class="name"><b>${escape(title)}</b><div class="small" role="status">${escape(subtitle)}</div></div>
         <button class="round" data-action="layout" title="${compact?t.expand:t.shrink}" aria-label="${compact?t.expand:t.shrink}">${icon(compact?"expand":"shrink")}</button>
-        <button class="round refresh" data-action="refresh" title="${t.refresh}" aria-label="${t.refresh}" ${this.busy || !this.ids.refresh || !this.state("refresh") || this.state("refresh")==="unavailable"?"disabled":""}>${icon("refresh")}</button>
+        <button class="round refresh${this.busy?" busy":""}" data-action="refresh" title="${t.refresh}" aria-label="${t.refresh}" ${this.busy || !this.ids.refresh || !this.state("refresh") || this.state("refresh")==="unavailable"?"disabled":""}>${icon("refresh")}</button>
       </header>
       ${feedback?`<div class="syncNotice ${tone}" role="status">${escape(feedback)}</div>`:""}
       <nav class="tabs ${enabled?"finance-tabs":""}">${(enabled?tabs:periods).map((p,i)=>`<button data-period="${i}" aria-pressed="${i===tab}">${t[p]}</button>`).join("")}</nav>
@@ -1546,6 +1562,7 @@ class VeoliaCard extends HTMLElement {
       return;
     }
     const past=this.past, total=past?this.pastTotal():null;
+    const pastAvg=past && tab>0 && total.days>1 && total.volume!=null?total.volume*1000/total.days:null;
     const key=keys[tab];
     const isYear=tab===3, money=unit==="€";
     const volume=past?asVolume(total.volume,tab?"m³":"L"):this.num(key);
@@ -1607,9 +1624,10 @@ class VeoliaCard extends HTMLElement {
           ${notice?`<div class="small" role="status">${notice}</div>`:""}
           ${link(key+(money?"_cost":""),`class="value ${mainText.length>8?"wide":mainText.length>5?"long":""}"`,`${mainText} <span>${unit}</span>`)}
           ${discreet?"":`<div class="secondary">${link(key+(money?"":"_cost"),`title="${money?t.actual:t.cost}"`,other)}</div>`}
+          ${!compact && pastAvg!=null?`<div class="small">${t.mean} · ${fmt(pastAvg,lang,0)}\u00a0L/${lang==="fr"?"j":"d"}</div>`:""}
           ${past?`<button class="delta now" data-action="now" title="${t.back}">${compact?t.nowShort:t.now}${icon("chevron-right")}</button>`:delta==null?"":`<button class="delta" data-more="${changeKey}" title="${t.volume} ${t.compare[tab]}"><span class="badge ${delta>0?"warn":"good"}">${delta>0?"↗ +":delta<0?"↘ ":""}${fmt(delta,lang,2)} %</span>${compact?"":(money?t.volume+" · ":"")+t.compare[tab]}</button>`}
         </div>
-        ${compact?"":`<div class="gauge">${droplet(level)}${level==null?"":`<div><b>${fmt(level*100,lang)} %</b><small>${tab===0?t.threshold:tab===1?t.prior:t.projected}</small></div>`}</div>`}
+        ${compact || past?"":`<div class="gauge">${droplet(level)}${level==null?"":`<div><b>${fmt(level*100,lang)} %</b><small>${tab===0?t.threshold:tab===1?t.prior:t.projected}</small></div>`}</div>`}
       </section>
       ${compact?`<div class="chart"><div class="graph"></div></div>`:
         this.panel("chart",(past && t.pastCharts[tab]) || t.charts[tab],"",`<div class="graph"></div>`)}
@@ -1647,14 +1665,22 @@ class VeoliaEditor extends HTMLElement {
     }
     this.form.hass=this.h;
     const groups=meters(this.h,this.meterCache ||= {});
-    if (this.lang!==lang || this.groups!==groups) {
+    if (this.lang!==lang || this.groups!==groups || this.devices!==this.h.devices) {
       this.lang=lang;
       this.groups=groups;
+      this.devices=this.h.devices;
       const select=(name,values)=>({name,selector:{select:{mode:"dropdown",options:values.map(value=>({value,label:t[value==="home-assistant"?"homeAssistant":value]||value}))}}});
+      const meterOptions=[{value:"auto",label:t.auto},...[...groups].map(([sub,ids])=>{
+        const devId=this.h.entities?.[ids.daily || ids.index]?.device_id;
+        const dev=devId && this.h.devices?.[devId];
+        const devName=dev?.name_by_user || dev?.name;
+        const label=devName && devName!==sub?(devName.includes(sub)?devName:`${devName} (${sub})`):sub;
+        return {value:sub,label};
+      })];
       this.form.computeLabel=field=>field.name==="unit"?t.variant:t[field.name];
       this.form.schema=[
         {name:"title",selector:{text:{}}},
-        select("meter",["auto",...groups.keys()]),
+        {name:"meter",selector:{select:{mode:"dropdown",options:meterOptions}}},
         select("period",tabs),select("unit",["auto",...units]),
         select("theme",["auto","light","dark","home-assistant"]),{name:"compact",selector:{boolean:{}}},
         {name:"privacy",selector:{boolean:{}}},

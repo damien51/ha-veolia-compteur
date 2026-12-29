@@ -301,7 +301,7 @@ test("the same financial sensors render in English",()=>{
   const html=c.root.innerHTML;
   assert.match(html,/Water prices and forecasts/);
   assert.match(html,/Billed price reliability<\/span><b class="badge good">Confirmed by billing dates<\/b>/);
-  assert.match(html,/Estimated average price incl\. tax<\/span><b>—<\/b>/);
+  assert.doesNotMatch(html,/Estimated average price incl\. tax/);
   assert.match(html,/Estimated price excl\. fixed fee<\/span><b>3.2045 €\/m³<\/b>/);
   assert.match(html,/Forecast price from tomorrow<\/span><b class="badge good">Auto · confirmed invoice<\/b>/);
   assert.match(html,/Matched water invoices only\. An estimate is not a contractual tariff\./);
@@ -1033,4 +1033,66 @@ test("a bar opens its month then its day, and the tabs lead back",async()=>{
   assert.deepEqual([c.tab,c.past],[2,null],"a second press returns to the current month");
   tap("2026-06-14",true);
   assert.deepEqual([c.tab,c.past],[0,null]);
+});
+
+test("past periods hide the empty droplet gauge and show daily average except for a single day",async()=>{
+  const rows=daysFrom("2026-01-01",165,[100,0.5]);
+  for (const tab of [1,2]) {
+    const {c,press,settled}=browsing(tab,rows,"fr");
+    await settled();
+    press({step:"-1"});
+    await settled();
+    assert.doesNotMatch(c.root.innerHTML,/class="gauge"/);
+    assert.match(c.root.innerHTML,/Moyenne · 100\sL\/j/);
+  }
+  const {c,press,settled}=browsing(2,rows,"fr");
+  c.setConfig({...c.cfg,period:"month",privacy:true});
+  press({step:"-1"});
+  await settled();
+  assert.doesNotMatch(c.root.innerHTML,/€|class="gauge"/);
+  assert.match(c.root.innerHTML,/Moyenne · 100\sL\/j/);
+
+  const single=browsing(0,rows,"fr");
+  await single.settled();
+  single.press({step:"-1"});
+  await single.settled();
+  assert.doesNotMatch(single.c.root.innerHTML,/class="gauge"|Moyenne · \d+\sL\/j/);
+});
+
+test("monthly chart marks weekends and leaves weekdays unmarked",async()=>{
+  const {c,settled}=browsing(2,daysFrom("2026-06-01",14,[100,0.5]),"fr");
+  const box={querySelector:()=>({addEventListener(){}})};
+  await settled();
+  c.root.querySelector=selector=>selector===".graph"?box:null;
+  c.chosen="m³";
+  c.renderChart();
+  assert.match(box.innerHTML,/class="col[^"]*weekend" data-point="5"/);
+  assert.match(box.innerHTML,/class="col[^"]*weekend" data-point="6"/);
+  assert.doesNotMatch(box.innerHTML,/class="col[^"]*weekend" data-point="0"/);
+});
+
+test("refresh button gets busy class while syncing",()=>{
+  const c=refreshCard();
+  assert.match(c.root.innerHTML,/class="round refresh"/);
+  c.busy=true;
+  c.render();
+  assert.match(c.root.innerHTML,/class="round refresh busy"/);
+});
+
+test("editor shows readable device names while keeping subscription ids as values",()=>{
+  const h={...home(),language:"fr",devices:{a:{name:"Compteur A",name_by_user:"Maison"},b:{name:"Jardin"}}};
+  addMeter(h,"a","100","12");
+  addMeter(h,"b","200","34");
+  const editor=new Editor();
+  editor.append=()=>{};
+  editor.setConfig({});
+  editor.hass=h;
+  const options=()=>editor.form.schema.find(f=>f.name==="meter").selector.select.options;
+  assert.deepEqual(Array.from(options(),o=>[o.value,o.label]),[
+    ["auto","Automatique"],
+    ["100","Maison (100)"],
+    ["200","Jardin (200)"],
+  ]);
+  editor.hass={...h,devices:{...h.devices,b:{name:"Arrosage 200"}}};
+  assert.equal(options()[2].label,"Arrosage 200");
 });
