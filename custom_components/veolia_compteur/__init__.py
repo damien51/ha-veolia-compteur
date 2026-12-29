@@ -4,13 +4,21 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
+from .card import async_add_card, async_remove_card, async_serve_card
 from .const import CONF_FINANCES, DOMAIN
 from .coordinator import VeoliaCoordinator, snapshot_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = (Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON)
 type VeoliaEntry = ConfigEntry[VeoliaCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the dashboard card once, whatever the number of meters."""
+    await async_serve_card(hass)
+    return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: VeoliaEntry) -> bool:
@@ -27,6 +35,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: VeoliaEntry) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
     """Expose the saved readings at once. Only a meter without any waits for Veolia."""
+    await async_add_card(hass)
     coordinator = VeoliaCoordinator(hass, entry)
     restored = await coordinator.async_restore()
     if not restored:
@@ -59,5 +68,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: VeoliaEntry) -> None:
-    """Delete the saved readings with the meter. Recorder keeps its own history."""
+    """Delete the saved readings with the meter, and the card with the last one. Recorder keeps its own history."""
     await snapshot_store(hass, entry.entry_id).async_remove()
+    if not hass.config_entries.async_entries(DOMAIN):
+        await async_remove_card(hass)

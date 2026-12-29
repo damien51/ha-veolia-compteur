@@ -94,6 +94,12 @@
       "reauth_successful": "Reconnected to Veolia."
     }
   },
+  "issues": {
+    "separate_card": {
+      "title": "The Veolia card is now included",
+      "description": "Veolia Compteur now ships its own dashboard card, but the card you installed separately is still loaded. An older copy can hide the new one.\n\nRemove **Veolia Compteur Card** from the Marketplace, or its line in **Settings → Dashboards → ⋮ → Resources** after a manual installation. Then restart Home Assistant and reload your browser. The cards on your dashboards stay in place."
+    }
+  },
   "options": {
     "step": {
       "init": {

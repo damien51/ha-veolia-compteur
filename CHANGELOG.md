@@ -1,3 +1,11 @@
+# Veolia Compteur v1.23.0 — La carte est incluse
+
+- La carte pour vos tableaux de bord est maintenant livrée avec l’intégration et se met à jour avec elle. Elle reprend la version 1.8.1 de Veolia Compteur Card, sans changement d’affichage. [Présentation et réglages](https://github.com/damien51/ha-veolia-compteur/blob/main/docs/carte.md)
+- **Si vous aviez installé Veolia Compteur Card séparément**, retirez-la du Marketplace après cette mise à jour, puis redémarrez Home Assistant et rechargez votre navigateur. Un avertissement dans Réparations vous le rappelle. Vos tableaux de bord et leurs réglages ne changent pas.
+- Les formulaires de connexion, de reconnexion et de modification utilisent le champ mot de passe de Home Assistant.
+
+Aucune reconfiguration nécessaire.
+
 # Veolia Compteur v1.22.0 — Démarrage sans attendre Veolia
 
 - Au démarrage de Home Assistant, les derniers relevés enregistrés s’affichent tout de suite et la synchronisation se fait en arrière-plan. Un site Veolia lent ou en panne ne retarde plus le démarrage.

@@ -1,4 +1,4 @@
-"""Real Home Assistant + this integration + the card, fed by a simulated Veolia. Fictional data only.
+"""Real Home Assistant + this integration and its card, fed by a simulated Veolia. Fictional data only.
 
 Started by demo.sh. Only Veolia's HTTP transport is replaced: config flow, coordinator,
 Recorder, frontend and dashboards are the real ones.
@@ -25,7 +25,6 @@ from homeassistant.components.http.config import async_get_and_load_store  # noq
 from homeassistant.core import HomeAssistant  # noqa: E402
 
 DEMO = Path(os.environ["DEMO_DIR"])
-CARD = Path(os.environ["CARD_DIR"]) / "dist"
 PORT = int(os.environ["DEMO_PORT"])
 CONFIG = DEMO / "config"
 SESSION = DEMO / "session.json"
@@ -209,8 +208,6 @@ async def first_setup():
                 return reply["result"]
 
             long_lived = await command(type="auth/long_lived_access_token", client_name="driver", lifespan=365)
-            await command(type="lovelace/resources/create", res_type="module",
-                          url="/local/ha-veolia-compteur-card.js")
             await command(type="lovelace/dashboards/create", url_path="eau-demo", title="Eau",
                           icon="mdi:water", mode="storage")
             await command(type="lovelace/config/save", url_path="eau-demo", config={"views": views()})
@@ -219,9 +216,6 @@ async def first_setup():
 
 async def main():
     CONFIG.mkdir(parents=True, exist_ok=True)
-    www = CONFIG / "www"
-    www.unlink(missing_ok=True)
-    www.symlink_to(CARD, target_is_directory=True)  # edits to the card show on the next page load
     hass = HomeAssistant(str(CONFIG))
     loader.async_setup(hass)
     config = {

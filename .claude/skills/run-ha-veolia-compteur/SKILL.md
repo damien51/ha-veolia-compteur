@@ -1,14 +1,14 @@
 ---
 name: run-ha-veolia-compteur
-description: Run, start, drive and screenshot the Veolia Compteur integration together with its card (ha-veolia-compteur-card) in a real Home Assistant with fictional data. Use to check a change for real, take screenshots, reproduce a bug, simulate a Veolia outage, or run the tests.
+description: Run, start, drive and screenshot the Veolia Compteur integration together with its dashboard card in a real Home Assistant with fictional data. Use to check a change for real, take screenshots, reproduce a bug, simulate a Veolia outage, or run the tests.
 ---
 
-One real Home Assistant 2026.12.3 runs this integration and the dashboard card together.
+One real Home Assistant 2026.12.3 runs this integration and the dashboard card it ships.
 Only Veolia's servers are simulated (`server.py`), with fictional readings, invoices and instalments.
 `demo.sh` starts it, `driver.py` pokes it. Nothing leaves the machine and no Veolia account is needed.
 
-Paths are relative to the root of this repository. The card repository must be cloned next to it
-(`../ha-veolia-compteur-card`), or set `CARD_DIR`.
+Paths are relative to the root of this repository. The card is
+`custom_components/veolia_compteur/www/ha-veolia-compteur-card.js`, served and declared by the integration.
 
 ## Start
 
@@ -21,7 +21,7 @@ in `/tmp/ha-veolia-demo` (`DEMO_DIR` to change it, about 800 MB).
 
 `restart` after changing the integration's Python code. `reset` starts again from an empty Home Assistant,
 needed after changing `views()` in `server.py`. `stop` when finished. A change to the card needs nothing:
-its `dist/` folder is served directly and every driver run loads it again.
+its file is served directly and every driver run loads it again.
 
 ## Drive
 
@@ -60,15 +60,14 @@ By hand: http://127.0.0.1:8129, user `demo`, password `demo-demo`.
 
 ## Tests
 
-The same environment runs them all, from the root of each repository:
+The same environment runs them all, from the root of the repository:
 
 ```bash
 $P -m unittest discover -s tests
-for t in smoke history blueprints; do PYTHONPATH=. $P tests/core_$t.py; done
+for t in smoke history blueprints card; do PYTHONPATH=. $P tests/core_$t.py; done
 uvx ruff check .
-# in ../ha-veolia-compteur-card
 node --test tests/card.test.cjs
-CHROMIUM_PATH=/opt/pw-browsers/chromium $P tests/browser.py
+CHROMIUM_PATH=/opt/pw-browsers/chromium $P tests/card_browser.py
 ```
 
 ## Gotchas
@@ -83,6 +82,7 @@ CHROMIUM_PATH=/opt/pw-browsers/chromium $P tests/browser.py
 - The card lives in shadow DOM: `inner_text()` on `veolia-compteur-card` is empty, ask its `ha-card`.
 - The dates are the real ones: the simulated readings always stop two days ago, like Veolia's.
 - `Endpoint not simulated` in the log: the integration calls something new, add it to `Veolia.get` in `server.py`.
+- The `core_*.py` tests start a web server on port 8123. To run several at once, give each its own `SETUP_PORT`.
 - `Error loading libturbojpeg` in the log is harmless.
 
 If it does not start, `demo.sh` prints the end of `/tmp/ha-veolia-demo/server.log`. `DEMO_LOG=INFO` says more.

@@ -2,9 +2,7 @@
 # start | stop | restart | reset | status
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../../.." && pwd)
 export DEMO_DIR=${DEMO_DIR:-/tmp/ha-veolia-demo} DEMO_PORT=${DEMO_PORT:-8129}
-export CARD_DIR=${CARD_DIR:-$(dirname "$repo")/ha-veolia-compteur-card}
 export PYTHONDONTWRITEBYTECODE=1
 venv=$DEMO_DIR/venv pidfile=$DEMO_DIR/server.pid log=$DEMO_DIR/server.log
 
@@ -22,8 +20,6 @@ install() {
 
 start() {
   if running; then echo "Already running: http://127.0.0.1:$DEMO_PORT"; return; fi
-  [ -f "$CARD_DIR/dist/ha-veolia-compteur-card.js" ] ||
-    { echo "Card not found in $CARD_DIR. Clone ha-veolia-compteur-card next to this repository or set CARD_DIR." >&2; exit 1; }
   mkdir -p "$DEMO_DIR"
   install
   # venv/bin on PATH: Home Assistant calls uv and must target this environment.
